@@ -89,19 +89,19 @@ class _Wizard:
         fields = {}
         if sale.get("pricing_model") == "dynamic_fixing_i":
             for key in ("dynamic_markup_net_per_kwh", "dynamic_sales_monthly_net"):
-                fields[vol.Required(key, default=self._draft.get(key, 0))] = _number
+                fields[vol.Required(key, default=self._draft.get(key, 0))] = vol.All(vol.Coerce(float), vol.Range(min=0))
             fields[vol.Required("dynamic_contract_valid_from", default=self._draft.get("dynamic_contract_valid_from", ""))] = str
             if "max" in str(sale.get("id", "")).lower():
                 key = "dynamic_max_weighted_cap_net_per_kwh"
-                fields[vol.Required(key, default=self._draft.get(key, 0))] = _number
+                fields[vol.Required(key, default=self._draft.get(key, 0))] = vol.All(vol.Coerce(float), vol.Range(min=0))
         else:
             key = "sales_fixed_monthly_net"
-            fields[vol.Optional(key, default=self._draft.get(key, sale.get("fixed_monthly_net", 0)))] = _number
+            fields[vol.Optional(key, default=self._draft.get(key, sale.get("fixed_monthly_net", 0)))] = vol.All(vol.Coerce(float), vol.Range(min=0))
         key = "distribution_fixed_monthly_net"
-        fields[vol.Optional(key, default=self._draft.get(key, dist.get("fixed_monthly_net", 0)))] = _number
-        fields[vol.Optional("vat_percent", default=self._draft.get("vat_percent", 23))] = vol.All(_number, vol.Range(max=100))
+        fields[vol.Optional(key, default=self._draft.get(key, dist.get("fixed_monthly_net", 0)))] = vol.All(vol.Coerce(float), vol.Range(min=0))
+        fields[vol.Optional("vat_percent", default=self._draft.get("vat_percent", 23))] = vol.All(vol.Coerce(float), vol.Range(min=0, max=100))
         if self._draft.get("settlement_model") == "net_metering":
-            fields[vol.Required("net_metering_ratio", default=self._draft.get("net_metering_ratio", 0.8))] = vol.All(_number, vol.Range(min=0.01, max=1))
+            fields[vol.Required("net_metering_ratio", default=self._draft.get("net_metering_ratio", 0.8))] = vol.All(vol.Coerce(float), vol.Range(min=0.01, max=1))
         return vol.Schema(fields)
 
     def _source_schema(self):
@@ -135,7 +135,12 @@ class _Wizard:
             if not errors:
                 self._draft.update(user_input)
                 return await self._sources(None)
-        return self.async_show_form(step_id="details", data_schema=self._detail_schema(), errors=errors)
+        try:
+            schema = self._detail_schema()
+        except Exception:
+            _LOGGER.exception("EnergyPlan: cannot build details form; selected tariffs=%s/%s", self._draft.get("sales_tariff"), self._draft.get("distribution_tariff"))
+            raise
+        return self.async_show_form(step_id="details", data_schema=schema, errors=errors)
 
     async def _sources(self, user_input):
         if user_input is not None:
@@ -163,7 +168,6 @@ class EnergyPlanConfigFlow(_Wizard, config_entries.ConfigFlow, domain=DOMAIN):
     async def _finish(self):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
-        self._draft.pop("dynamic_contract_verified", None)
         return self.async_create_entry(title="EnergyPlan", data=self._draft)
 
     @staticmethod
@@ -190,11 +194,4 @@ class EnergyPlanOptionsFlow(_Wizard, config_entries.OptionsFlow):
                     if old in self._entry.data or old in self._entry.options:
                         self._draft[old] = self._draft[new]
         self._draft.pop("dynamic_contract_verified", None)
-        # Preserve compatibility with the existing live billing API.
-        if "dynamic_markup_net_per_kwh" in self._draft:
-            self._draft["dynamic_markup_net"] = self._draft["dynamic_markup_net_per_kwh"]
-        if "dynamic_sales_monthly_net" in self._draft:
-            self._draft["sales_fixed_monthly_net"] = self._draft["dynamic_sales_monthly_net"]
-        if self._draft.get("dynamic_max_weighted_cap_net_per_kwh"):
-            self._draft["dynamic_cap_gross"] = float(self._draft["dynamic_max_weighted_cap_net_per_kwh"]) * (1 + float(self._draft.get("vat_percent", 23)) / 100)
         return self.async_create_entry(title="", data=self._draft)
