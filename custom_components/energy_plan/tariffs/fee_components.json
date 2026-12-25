@@ -1,0 +1,10 @@
+[
+  {
+    "name": "quality",
+    "basis": "per_kwh_import",
+    "rate_net": "0.0332",
+    "valid_from": "2026-02-01",
+    "valid_to": "2026-12-31",
+    "source": "https://www.tauron-dystrybucja.pl/o-spolce/komunikaty/2026/01/21-1"
+  }
+]

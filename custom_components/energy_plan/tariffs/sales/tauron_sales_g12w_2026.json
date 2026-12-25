@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "id": "tauron_sales_g12w_2026",
+  "name": "TAURON Sprzedaz GZE G12w (2026)",
+  "kind": "sales",
+  "valid_from": "2026-01-01",
+  "valid_to": "2026-12-31",
+  "currency": "PLN",
+  "zones": {
+    "peak": "0.6420",
+    "offpeak": "0.4260"
+  },
+  "periods": [
+    {
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "start": 0,
+      "end": 6,
+      "zone": "offpeak"
+    },
+    {
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "start": 6,
+      "end": 13,
+      "zone": "peak"
+    },
+    {
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "start": 13,
+      "end": 15,
+      "zone": "offpeak"
+    },
+    {
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "start": 15,
+      "end": 22,
+      "zone": "peak"
+    },
+    {
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ],
+      "start": 22,
+      "end": 24,
+      "zone": "offpeak"
+    },
+    {
+      "days": [
+        5,
+        6
+      ],
+      "start": 0,
+      "end": 24,
+      "zone": "offpeak"
+    }
+  ],
+  "fixed_monthly_net": "8.50",
+  "source": "Zalaczona taryfa TAURON na rok 2026; ceny netto, PLN/kWh",
+  "pricing_model": "fixed",
+  "clock_mode": "fixed_winter_time",
+  "holidays_as_sunday": true,
+  "fixed_sales_fee_monthly_net": "8.50"
+}

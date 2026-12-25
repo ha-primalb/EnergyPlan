@@ -1,0 +1,104 @@
+# EnergyPlan v0.1.0 (technical preview)
+
+Custom integration for Home Assistant. Separate sales and distribution tariff catalogs, strict JSON validation, current **illustrative** gross variable prices, and basic HA sensor availability checks.
+
+**IMPORTANT:** Bundled tariff files contain DEMONSTRATION PRICES ONLY. They are NOT TAURON tariffs. The resulting prices are NOT invoice estimates. No battery control, net-billing, actual bill reconciliation, dynamic-price API, tariff comparison engine, or 72-hour forecast is implemented in v0.1.
+
+## Installation via GitHub and HACS
+
+1. Create a public GitHub repository, e.g. `energy-plan`.
+2. Upload the **contents of this directory to the repository root** (not the parent folder).
+3. Replace `OWNER` in `custom_components/energy_plan/manifest.json` with your GitHub username.
+4. In Home Assistant HACS: Custom repositories > paste your GitHub repository URL > category **Integration** > Add.
+5. Find EnergyPlan in HACS, download, restart Home Assistant.
+6. Settings > Devices & services > Add integration > EnergyPlan.
+7. Optionally select cumulative import/export sensor entities; in integration **Configure** choose separate sales and distribution tariffs and VAT.
+
+Alternatively copy `custom_components/energy_plan` to `/config/custom_components/energy_plan`, then restart HA.
+
+## Entities
+
+- `sensor.energy_plan_sales_price_gross` (actual entity ID may differ)
+- `sensor.energy_plan_distribution_price_gross`
+- `sensor.energy_plan_combined_price_gross`
+- `sensor.energy_plan_import_source_status`
+- `sensor.energy_plan_export_source_status`
+
+Prices are variable net zone rates multiplied by (1 + configured VAT/100). Fixed charges and all other bill components are **excluded**. Source status checks existence, numeric state and unit, not metrological accuracy or timeliness.
+
+## Editing tariff files
+
+- `custom_components/energy_plan/tariffs/sales/*.json`
+- `custom_components/energy_plan/tariffs/distribution/*.json`
+
+Each file is a tariff **version**. To add a new version, create a new file with a unique `id` and date interval. Do not overwrite historical versions. The active version is chosen in HA Options. **Automatic version selection across dates is not yet implemented**; outside the selected tariff's validity dates, price sensors become unavailable.
+
+Example (demonstration only):
+
+```json
+{
+  "schema_version": 1,
+  "id": "example_sales_flat",
+  "name": "EXAMPLE sales flat (NOT official)",
+  "kind": "sales",
+  "valid_from": "2020-01-01",
+  "valid_to": "2099-12-31",
+  "currency": "PLN",
+  "zones": {"all": "0.5000"},
+  "periods": [{"days": [0,1,2,3,4,5,6], "start": 0, "end": 24, "zone": "all"}],
+  "fixed_monthly_net": "0.00"
+}
+```
+
+Days are Monday=0 to Sunday=6; hours are local whole hours, start inclusive, end exclusive. All 168 weekday-hour slots must be covered exactly once. Current schema does **not** support seasonal schedules, public holidays, DST-specific schedules, or dynamic tariffs. Do not encode G12w as a simplified weekly schedule and expect invoice accuracy.
+
+Run `python validate_tariffs.py` before deploying. CI runs validator and tests. Invalid catalog files block setup rather than silently changing prices. Changes to files require a HA restart or integration reload. Editing files in HACS-managed directories may be overwritten by updates; maintain custom versions in your own repository fork for now.
+
+## Limitations / roadmap
+
+v0.2: accurate invoice engine, dated rate revisions, holiday calendars, time-zone-aware rules, dynamic MAX and net-billing (subject to verified contractual terms), full source mapping, comparisons, user-editable tariff storage outside integration folder.
+
+v0.3+: PV and load forecast, 72h optimizer, safety checks, optional battery control.
+
+## Diagnostics
+
+`python validate_tariffs.py` should report two OK lines. In HA Developer Tools > States search `energy_plan`. If a price is unavailable, check dates in tariff files, local timezone, and HA logs. Do not use preview prices to control battery charging or estimate bills.
+
+## TGE Fixing I automatic feed (v0.1.1 experimental)
+
+The integration attempts to download the public [TGE RDN](https://tge.pl/energia-elektryczna-rdn?type=1) HTML page every 30 minutes and parse hourly **Fixing I** prices for today and tomorrow. The public page is **not a stable documented API**. Its layout or access restrictions may change; if parsing fails, the sensors become unavailable (or cached data remain visible with a `fetch_error` attribute). **This network integration has not been verified against a live HA installation.**
+
+- `TGE Fixing I today price`: current hourly raw exchange price PLN/kWh.
+- `TGE Fixing I tomorrow price`: arithmetic mean of tomorrow's raw hourly exchange prices PLN/kWh.
+- Both include `hourly_prices_pln_mwh` attributes for the corresponding delivery day.
+- No forecasts are substituted for missing confirmed prices.
+- Raw TGE prices are **not** TAURON retail prices. The 0.1097 PLN/kWh gross margin and 0.68 PLN/kWh MAX cap mentioned in some offers are **not applied**: actual contractual versions, tax treatment and consumption-weighted cap calculation require separate verified implementation.
+- TGE publishing time and daily data availability vary. A missing next-day sensor before publication is normal.
+
+## v0.2.0-beta.1 development preview
+
+See [ROADMAP_v0.2.md](ROADMAP_v0.2.md). Adds a separately testable interval-based billing simulation core and CLI for importing measured CSV intervals, versioned tariffs, weighted dynamic caps, basic export-credit simulation and scenario comparisons. **The new engine is not yet connected to HA sensors.** The bundled tariffs remain fictional; do not treat the outputs as actual TAURON invoices.
+
+## v0.2.0-beta.2 integrated live journal
+
+See [INTEGRATION_v0.2.md](INTEGRATION_v0.2.md). Adds HA-native sampling and persistent settlement monitoring for three prosumer modes, without requiring CSV. The billing calculation engine is **not yet wired into live invoice sensors**, and the results are provisional. This supersedes the v0.2.0-beta.1 test package.
+
+## v0.3.0-alpha.1: official PSE RCE
+
+See [RELEASE_v0.3.md](RELEASE_v0.3.md). Integrated official PSE RCE 15-minute prices and UTC-aware interval matching. No CSV is required for live HA sensors. The invoice calculation engine and legal deposit aging are **not yet complete**.
+
+## v0.4.0-alpha.1 live invoice preview
+
+See [RELEASE_v0.4.md](RELEASE_v0.4.md). Adds a provisional live invoice preview sensor using real HA journal intervals, persistent TGE price history and official PSE RCE for export. Demo tariffs are blocked from producing invoice values. Full invoice parity, net-metering invoice and tariff comparison are **not yet complete**.
+
+## v0.5.0-alpha.1
+
+See [RELEASE_v0.5.md](RELEASE_v0.5.md). Adds versioned fee components to live invoice preview, plus a separately tested FIFO deposit ledger and invoice-line reconciliation core. **Full TAURON invoice parity is not yet achieved.**
+
+## Przykładowy dashboard Lovelace
+
+Plik [`dashboards/energy_plan_example.yaml`](dashboards/energy_plan_example.yaml) pokazuje ceny TGE (historia wczoraj/dziś i opublikowane jutro), źródła danych, pola na plan 72 h i wykonanie strategii. Wymaga karty **ApexCharts Card** z HACS. Szczegóły: [`dashboards/README.md`](dashboards/README.md). Moduł planowania i jego KPI są **placeholderami**, a nie działającym optymalizatorem w v0.5.
+
+## Zmiana nazwy na EnergyPlan
+
+Zobacz [RENAME_NOTES.md](RENAME_NOTES.md). Zmiana domeny HA wymaga ponownej konfiguracji; stare dane nie są migrowane automatycznie.

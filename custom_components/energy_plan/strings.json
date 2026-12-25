@@ -1,0 +1,41 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "EnergyPlan",
+        "description": "Choose optional cumulative import/export energy sensors (kWh). Tariffs can be selected under Options.",
+        "data": {
+          "import_entity": "Grid import energy sensor",
+          "export_entity": "Grid export energy sensor"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "EnergyPlan settings",
+        "data": {
+          "sales_tariff": "Sales tariff",
+          "distribution_tariff": "Distribution tariff",
+          "vat_percent": "VAT percent",
+          "import_entity": "Grid import energy sensor",
+          "export_entity": "Grid export energy sensor",
+          "settlement_mode": "Prosumer settlement model",
+          "opust_factor": "Net-metering opust (0.8 or 0.7)",
+          "deposit_factor": "Net-billing deposit multiplier",
+          "opening_kwh": "Opening opust balance (kWh)",
+          "opening_deposit": "Opening deposit (PLN)",
+          "sales_fixed_monthly_net": "Sales fixed monthly charge, net PLN",
+          "distribution_fixed_monthly_net": "Distribution fixed monthly charge, net PLN",
+          "dynamic_markup_net": "Dynamic markup, net PLN/kWh",
+          "dynamic_cap_gross": "Dynamic weighted cap, gross PLN/kWh (optional)"
+        }
+      }
+    }
+  },
+  "abort": {
+    "invalid_catalog": "Tariff catalog is invalid",
+    "empty_catalog": "No tariffs found"
+  }
+}

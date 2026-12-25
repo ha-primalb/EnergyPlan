@@ -1,0 +1,70 @@
+{
+  "sales_versions": [
+    {
+      "schema_version": 1,
+      "id": "example_sales_flat",
+      "name": "EXAMPLE sales flat (NOT official)",
+      "kind": "sales",
+      "valid_from": "2020-01-01",
+      "valid_to": "2099-12-31",
+      "currency": "PLN",
+      "zones": {
+        "all": "0.5000"
+      },
+      "periods": [
+        {
+          "days": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "start": 0,
+          "end": 24,
+          "zone": "all"
+        }
+      ],
+      "fixed_monthly_net": "0.00",
+      "source": "DEMONSTRATION ONLY - REPLACE WITH VERIFIED TARIFF"
+    }
+  ],
+  "distribution_versions": [
+    {
+      "schema_version": 1,
+      "id": "example_distribution_flat",
+      "name": "EXAMPLE distribution flat (NOT official)",
+      "kind": "distribution",
+      "valid_from": "2020-01-01",
+      "valid_to": "2099-12-31",
+      "currency": "PLN",
+      "zones": {
+        "all": "0.2000"
+      },
+      "periods": [
+        {
+          "days": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "start": 0,
+          "end": 24,
+          "zone": "all"
+        }
+      ],
+      "fixed_monthly_net": "0.00",
+      "source": "DEMONSTRATION ONLY - REPLACE WITH VERIFIED TARIFF"
+    }
+  ],
+  "vat_percent": 23,
+  "fixed_sales_monthly_net": 0,
+  "fixed_distribution_monthly_net": 0,
+  "opening_deposit": 0
+}

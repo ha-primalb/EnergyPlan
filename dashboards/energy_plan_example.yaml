@@ -1,0 +1,176 @@
+# EnergyPlan: dashboard demonstracyjny dla Lovelace (tryb YAML).
+# Wymaga HACS: custom:apexcharts-card, custom:mushroom-template-card NIE jest wymagany.
+# Zmien identyfikatory encji po sprawdzeniu Narzedzia deweloperskie > Stany.
+# Plan i wykonanie to miejsca integracyjne dla przyszlego optymalizatora.
+# NIE steruje falownikiem, pompa ciepla ani CWU.
+title: EnergyPlan
+views:
+  - title: Energia i strategia
+    path: energy-plan
+    icon: mdi:home-lightning-bolt
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: "Ceny energii: wczoraj, dziś, jutro"
+            icon: mdi:chart-line
+          - type: custom:apexcharts-card
+            header:
+              show: true
+              title: TGE RDN Fixing I (PLN/kWh netto)
+              show_states: false
+            graph_span: 3d
+            span:
+              start: day
+              offset: '-1d'
+            now:
+              show: true
+              label: Teraz
+            apex_config:
+              chart:
+                height: 320
+              tooltip:
+                x:
+                  format: dd MMM HH:mm
+            series:
+              # Recorder HA: rzeczywiste stany sensora z ostatnich dwoch dni.
+              - entity: sensor.energy_plan_tge_fixing_i_today_price
+                name: Historia ceny bieżącej
+                type: line
+                stroke_width: 2
+                color: '#2563eb'
+                extend_to: false
+              # Profil na jutro z atrybutow sensora. Bez danych nie rysuje punktow.
+              - entity: sensor.energy_plan_tge_fixing_i_tomorrow_price
+                name: Jutro (opublikowany fixing)
+                type: column
+                color: '#22c55e'
+                data_generator: |
+                  const prices = entity.attributes.hourly_prices_pln_mwh || {};
+                  const day = entity.attributes.delivery_date;
+                  if (!/^\d{4}-\d{2}-\d{2}$/.test(day || '')) return [];
+                  return Object.entries(prices).map(([h, v]) => {
+                    const hour = Number(h) - 1;
+                    const value = Number(v);
+                    if (!Number.isInteger(hour) || hour < 0 || hour > 24 || !Number.isFinite(value)) return null;
+                    const d = new Date(`${day}T00:00:00`);
+                    d.setHours(hour);
+                    return [d.getTime(), value / 1000];
+                  }).filter(x => x !== null).sort((a,b) => a[0]-b[0]);
+          - type: markdown
+            content: >-
+              **Uwaga:** wykres pokazuje surowe ceny TGE Fixing I, a nie pełną
+              cenę zakupu TAURON z dystrybucją, VAT i marżą. Historia wczoraj
+              jest widoczna tylko, jeśli Recorder zapisał stany sensora.
+              Profil jutra pojawia się dopiero po publikacji i pobraniu danych.
+              Zmiana czasu letniego/zimowego wymaga osobnego mapowania godzin.
+          - type: entities
+            title: Ceny i rozliczenie
+            entities:
+              - entity: sensor.energy_plan_tge_fixing_i_today_price
+                name: TGE bieżąca godzina
+              - entity: sensor.energy_plan_tge_fixing_i_tomorrow_price
+                name: TGE średnia jutro
+              - entity: sensor.energy_plan_pse_rce_current
+                name: RCE (eksport)
+              - entity: sensor.energy_plan_invoice_preview_to_date
+                name: Szacowana faktura (częściowy okres)
+      - type: grid
+        cards:
+          - type: heading
+            heading: Plan i rekomendacje
+            icon: mdi:calendar-clock
+          - type: markdown
+            title: Strategia na 72 h
+            content: >-
+              {% set plan = states('sensor.energy_plan_strategy_status') %}
+              {% if plan in ['unknown','unavailable','none'] %}
+              **Plan nie jest jeszcze dostępny.** Moduł v0.5 nie generuje
+              strategii 72 h. Nie traktuj niskiej ceny TGE jako automatycznej
+              zgody na ładowanie, pompę ciepła lub CWU.
+              {% else %}
+              **Status planu:** {{ plan }}
+              {% endif %}
+          - type: entities
+            title: Cele strategii (opcjonalne encje)
+            show_header_toggle: false
+            entities:
+              - entity: sensor.energy_plan_battery_target_soc
+                name: Docelowy SOC
+              - entity: sensor.energy_plan_battery_next_charge
+                name: Kolejne okno ładowania
+              - entity: sensor.energy_plan_heat_pump_recommendation
+                name: Pompa ciepła
+              - entity: sensor.energy_plan_cwu_recommendation
+                name: CWU
+              - entity: sensor.energy_plan_pv_forecast_72h
+                name: Prognoza PV na 72 h
+          - type: history-graph
+            title: Prognoza PV i temperatura (jeśli są encje)
+            hours_to_show: 72
+            entities:
+              - entity: sensor.energy_plan_pv_forecast_72h
+              - entity: sensor.energy_plan_outdoor_temperature
+          - type: markdown
+            content: >-
+              **Legenda docelowej strategii:**
+
+              🟦 Ładowanie magazynu z sieci | 🟩 Ładowanie z PV |
+              🟧 Pompa ciepła | 🟥 CWU | ☀️ Przewidywana produkcja PV.
+
+              Te kolory są opisem planowanego interfejsu. Aktualna wersja
+              nie wyznacza ani nie wykonuje harmonogramu.
+      - type: grid
+        cards:
+          - type: heading
+            heading: Wykonanie strategii i zgodność z planem
+            icon: mdi:clipboard-check-outline
+          - type: entities
+            title: Rzeczywiste pomiary (podmień encje)
+            entities:
+              - entity: sensor.energy_plan_settlement_import
+                name: Pobór z sieci (zebrane kWh)
+              - entity: sensor.energy_plan_settlement_export
+                name: Oddanie do sieci (zebrane kWh)
+              - entity: sensor.energy_plan_settlement_status
+                name: Jakość pomiarów
+              - entity: sensor.battery_soc
+                name: SOC magazynu
+              - entity: sensor.pv_power
+                name: Moc PV
+              - entity: sensor.heat_pump_power
+                name: Pompa ciepła
+              - entity: sensor.cwu_power
+                name: CWU
+          - type: history-graph
+            title: "Wykonanie: ostatnie 24 h"
+            hours_to_show: 24
+            entities:
+              - entity: sensor.battery_soc
+              - entity: sensor.pv_power
+              - entity: sensor.heat_pump_power
+              - entity: sensor.cwu_power
+          - type: markdown
+            title: Plan kontra wykonanie
+            content: >-
+              {% set deviation = states('sensor.energy_plan_strategy_deviation') %}
+              {% if deviation in ['unknown','unavailable','none'] %}
+              **Brak oceny wykonania.** Do rzetelnego porównania potrzebne są:
+              zapisany harmonogram, rzeczywiste pomiary w tych samych
+              przedziałach, prognoza PV i ceny oraz koszt planowany i rzeczywisty.
+              {% else %}
+              **Odchylenie od planu:** {{ deviation }}
+              {% endif %}
+          - type: entities
+            title: Docelowe KPI strategii
+            entities:
+              - entity: sensor.energy_plan_strategy_planned_cost
+                name: Koszt planowany
+              - entity: sensor.energy_plan_strategy_actual_cost
+                name: Koszt rzeczywisty
+              - entity: sensor.energy_plan_strategy_deviation
+                name: Odchylenie
+              - entity: sensor.energy_plan_strategy_savings
+                name: Oszczędności względem scenariusza bazowego

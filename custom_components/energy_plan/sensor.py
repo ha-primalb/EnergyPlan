@@ -1,0 +1,241 @@
+from __future__ import annotations
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from decimal import Decimal
+from homeassistant.components.sensor import SensorEntity
+from homeassistant.const import UnitOfEnergy
+from homeassistant.core import callback
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
+from homeassistant.util import dt as dt_util
+from .const import *
+from .tariffs.validator import zone_at
+
+async def async_setup_entry(hass, entry, async_add_entities):
+    entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry)]
+    async_add_entities(entities)
+
+class BaseEnergySensor(SensorEntity):
+    _attr_should_poll = False
+    _attr_has_entity_name = True
+    def __init__(self, entry, suffix):
+        self.entry = entry
+        self._attr_unique_id = f"{entry.entry_id}_{suffix}"
+        self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}, "name": "EnergyPlan", "manufacturer": "Community"}
+    @property
+    def config(self):
+        return {**self.entry.data, **self.entry.options}
+
+class PriceSensor(BaseEnergySensor):
+    _attr_native_unit_of_measurement = "PLN/kWh"
+    _attr_icon = "mdi:currency-usd"
+    def __init__(self, entry, kind):
+        super().__init__(entry, f"price_{kind}")
+        self.kind = kind
+        self._attr_name = {"sales":"Sales price gross", "distribution":"Distribution price gross", "total":"Combined price gross"}[kind]
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(async_track_time_change(self.hass, self._tick, minute=0, second=0))
+        self._refresh()
+    @callback
+    def _tick(self, now):
+        self._refresh()
+        self.async_write_ha_state()
+    def _refresh(self):
+        catalogs = self.hass.data[DOMAIN][self.entry.entry_id]
+        config = self.config
+        when = dt_util.now()
+        values = []
+        zones = {}
+        for kind, key in (("sales", CONF_SALES), ("distribution", CONF_DISTRIBUTION)):
+            catalog = catalogs[kind]
+            tariff = catalog.get(config.get(key)) or next(iter(catalog.values()), None)
+            if tariff is None:
+                self._attr_native_value = None
+                return
+            zone = zone_at(tariff, when)
+            if zone is None:
+                self._attr_native_value = None
+                return
+            zones[kind] = zone
+            values.append(Decimal(str(tariff["zones"][zone])))
+        vat = Decimal(str(config.get(CONF_VAT, DEFAULT_VAT)))
+        factor = 1 + vat / 100
+        price = {"sales": values[0], "distribution": values[1], "total": sum(values)}[self.kind]
+        self._attr_native_value = float((price * factor).quantize(Decimal("0.00001")))
+        self._attr_extra_state_attributes = {"sales_zone": zones["sales"], "distribution_zone": zones["distribution"], "scope": "variable energy rates only; not invoice total", "vat_percent": float(vat)}
+
+class SourceSensor(BaseEnergySensor):
+    _attr_icon = "mdi:check-network-outline"
+    def __init__(self, entry, key):
+        super().__init__(entry, f"source_{key}")
+        self.key = key
+        self._attr_name = "Import source status" if key == CONF_IMPORT else "Export source status"
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(async_track_state_change_event(self.hass, [self.config[self.key]], self._changed)) if self.config.get(self.key) else None
+        self.async_on_remove(async_track_time_change(self.hass, self._tick, minute=0, second=0))
+        self._refresh()
+    @callback
+    def _changed(self, event):
+        self._refresh()
+        self.async_write_ha_state()
+    @callback
+    def _tick(self, now):
+        self._refresh()
+        self.async_write_ha_state()
+    def _refresh(self):
+        entity = self.config.get(self.key)
+        state = self.hass.states.get(entity) if entity else None
+        if not entity:
+            status = "not_configured"
+        elif state is None:
+            status = "missing"
+        elif state.state in ("unknown", "unavailable"):
+            status = "unavailable"
+        elif state.attributes.get("unit_of_measurement") not in ("kWh", "Wh", "MWh"):
+            status = "invalid_unit"
+        else:
+            try:
+                float(state.state)
+                status = "ok"
+            except ValueError:
+                status = "invalid_value"
+        self._attr_native_value = status
+        self._attr_extra_state_attributes = {"entity_id": entity or "", "note": "Basic availability check; not billing-grade validation"}
+
+
+class TGEPriceSensor(BaseEnergySensor):
+    _attr_native_unit_of_measurement = "PLN/kWh"
+    _attr_icon = "mdi:chart-line"
+    def __init__(self, entry, day):
+        super().__init__(entry, f"tge_fixing_i_{day}")
+        self.day = day
+        self._attr_name = f"TGE Fixing I {day} price"
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        coordinator = self.hass.data[DOMAIN][self.entry.entry_id]["tge"]
+        self.async_on_remove(coordinator.async_add_listener(self._refresh))
+        self.async_on_remove(async_track_time_change(self.hass, self._tick, minute=0, second=0))
+        self._refresh()
+    @callback
+    def _tick(self, now):
+        self._refresh()
+    @callback
+    def _refresh(self):
+        from datetime import timedelta
+        coordinator = self.hass.data[DOMAIN][self.entry.entry_id]["tge"]
+        now = dt_util.now()
+        day = now.date() + timedelta(days=1 if self.day == "tomorrow" else 0)
+        prices = (coordinator.data or {}).get(day.isoformat(), {})
+        # Hourly contracts H01 = 00:00-01:00, H24 = 23:00-24:00.
+        # Tomorrow sensor exposes the day's mean, not a future 'current hour'.
+        value = (sum(prices.values()) / len(prices)) if self.day == "tomorrow" and prices else prices.get(now.hour + 1)
+        self._attr_native_value = round(value / 1000, 6) if value is not None else None
+        self._attr_extra_state_attributes = {
+            "delivery_date": day.isoformat(), "source": "TGE RDN Fixing I",
+            "price_unit_original": "PLN/MWh", "hourly_prices_pln_mwh": prices,
+            "value_kind": "daily_arithmetic_mean" if self.day == "tomorrow" else "current_hour",
+            "fetch_error": coordinator.last_error,
+            "warning": "Exchange price only: no VAT, margin, excise or distribution",
+        }
+        self.async_write_ha_state()
+
+
+class SettlementSensor(BaseEnergySensor):
+    _attr_icon = "mdi:calculator-variant"
+    def __init__(self, entry, kind):
+        super().__init__(entry, f"settlement_{kind}")
+        self.kind = kind
+        self._attr_name = f"Settlement {kind}"
+        if kind in ("import", "export"):
+            self._attr_native_unit_of_measurement = "kWh"
+        elif kind == "credit":
+            self._attr_native_unit_of_measurement = "PLN"
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        journal = self.hass.data[DOMAIN][self.entry.entry_id]["journal"]
+        self.async_on_remove(journal.subscribe(self._refresh))
+        self._refresh()
+    @callback
+    def _refresh(self):
+        journal = self.hass.data[DOMAIN][self.entry.entry_id]["journal"]
+        try:
+            summary = journal.summary()
+        except (ValueError, TypeError, KeyError) as exc:
+            summary = {"status":f"error: {exc}", "mode":self.entry.options.get("settlement_mode")}
+        status = summary.get("status", "unknown")
+        if self.kind == "status":
+            self._attr_native_value = status
+        elif status not in ("ok", "rce_missing"):
+            self._attr_native_value = None
+        elif self.kind == "import":
+            self._attr_native_value = float(summary.get("import_kwh",0))
+        elif self.kind == "export":
+            self._attr_native_value = float(summary.get("export_kwh",0))
+        else:
+            self._attr_native_value = float(summary["credit_pln"]) if summary.get("credit_pln") is not None else None
+        self._attr_extra_state_attributes = {"mode":summary.get("mode"), "intervals":summary.get("intervals",0),
+            "provisional":True, "detail":summary if self.kind == "status" else {}}
+        self.async_write_ha_state()
+
+
+class RCEPriceSensor(BaseEnergySensor):
+    _attr_native_unit_of_measurement = "PLN/MWh"
+    _attr_icon = "mdi:transmission-tower"
+    def __init__(self, entry, kind):
+        super().__init__(entry, f"pse_rce_{kind}")
+        self.kind = kind
+        self._attr_name = f"PSE RCE {kind}"
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        rce = self.hass.data[DOMAIN][self.entry.entry_id]["rce"]
+        self.async_on_remove(rce.async_add_listener(self._refresh))
+        self.async_on_remove(async_track_time_change(self.hass, self._tick, minute=[0,15,30,45], second=0))
+        self._refresh()
+    @callback
+    def _tick(self, now):
+        self._refresh()
+    @callback
+    def _refresh(self):
+        from datetime import timedelta, timezone
+        rce = self.hass.data[DOMAIN][self.entry.entry_id]["rce"]
+        now = dt_util.now()
+        if self.kind == "current":
+            stamp = now.astimezone(timezone.utc).replace(minute=(now.minute//15)*15,second=0,microsecond=0)
+            value = rce.for_interval(stamp.isoformat())
+            self._attr_extra_state_attributes = {"interval_start_utc":stamp.isoformat(), "source":"PSE API rce-pln"}
+        else:
+            tomorrow = (now + timedelta(days=1)).date()
+            # Include all UTC starts whose corresponding local start belongs to tomorrow.
+            values = [price for stamp,price in rce.prices.items() if datetime.fromisoformat(stamp).astimezone(ZoneInfo("Europe/Warsaw")).date() == tomorrow]
+            value = sum(values)/len(values) if len(values) in (92,96,100) else None
+            self._attr_extra_state_attributes = {"delivery_date":tomorrow.isoformat(),"interval_count":len(values),"value_kind":"arithmetic_mean", "source":"PSE API rce-pln"}
+        self._attr_native_value = round(value,4) if value is not None else None
+        self.async_write_ha_state()
+
+
+class InvoicePreviewSensor(BaseEnergySensor):
+    _attr_name = "Invoice preview to date"
+    _attr_native_unit_of_measurement = "PLN"
+    _attr_icon = "mdi:receipt-text-outline"
+    def __init__(self, entry):
+        super().__init__(entry, "invoice_preview")
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        data = self.hass.data[DOMAIN][self.entry.entry_id]
+        self.async_on_remove(data["journal"].subscribe(self._refresh))
+        self.async_on_remove(data["rce"].async_add_listener(self._refresh))
+        self.async_on_remove(data["tge"].async_add_listener(self._refresh))
+        self._refresh()
+    @callback
+    def _refresh(self):
+        data = self.hass.data[DOMAIN][self.entry.entry_id]
+        try:
+            preview = data["journal"].invoice_preview(data)
+            self._attr_native_value = float(preview["estimated_to_date"])
+            self._attr_extra_state_attributes = preview
+        except (ValueError, TypeError, KeyError) as exc:
+            self._attr_native_value = None
+            self._attr_extra_state_attributes = {"status":"unavailable", "reason":str(exc),
+                "note":"No fabricated invoice amount if required data are missing"}
+        self.async_write_ha_state()
