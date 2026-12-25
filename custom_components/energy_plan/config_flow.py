@@ -163,6 +163,7 @@ class EnergyPlanConfigFlow(_Wizard, config_entries.ConfigFlow, domain=DOMAIN):
     async def _finish(self):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
+        self._draft.pop("dynamic_contract_verified", None)
         return self.async_create_entry(title="EnergyPlan", data=self._draft)
 
     @staticmethod
@@ -189,4 +190,11 @@ class EnergyPlanOptionsFlow(_Wizard, config_entries.OptionsFlow):
                     if old in self._entry.data or old in self._entry.options:
                         self._draft[old] = self._draft[new]
         self._draft.pop("dynamic_contract_verified", None)
+        # Preserve compatibility with the existing live billing API.
+        if "dynamic_markup_net_per_kwh" in self._draft:
+            self._draft["dynamic_markup_net"] = self._draft["dynamic_markup_net_per_kwh"]
+        if "dynamic_sales_monthly_net" in self._draft:
+            self._draft["sales_fixed_monthly_net"] = self._draft["dynamic_sales_monthly_net"]
+        if self._draft.get("dynamic_max_weighted_cap_net_per_kwh"):
+            self._draft["dynamic_cap_gross"] = float(self._draft["dynamic_max_weighted_cap_net_per_kwh"]) * (1 + float(self._draft.get("vat_percent", 23)) / 100)
         return self.async_create_entry(title="", data=self._draft)
