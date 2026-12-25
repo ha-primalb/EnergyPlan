@@ -9,6 +9,7 @@ from .v05 import fee_breakdown, deposit_fifo
 
 PL = ZoneInfo('Europe/Warsaw')
 
+
 def calculate_live(rows, sales, distribution, *, mode, vat=23,
                    opust=0.7, opening_kwh=0, opening_deposit=0,
                    deposit_factor=1.23, sales_fixed_net=0, distribution_fixed_net=0,
