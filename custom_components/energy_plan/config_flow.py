@@ -30,10 +30,11 @@ def _catalog(kind: str) -> dict[str, dict]:
 
 
 def _select(options: list[tuple[str, str]]):
-    return selector.SelectSelector(selector.SelectSelectorConfig(
-        options=[selector.SelectOptionDict(value=v, label=label) for v, label in options],
-        mode=selector.SelectSelectorMode.DROPDOWN,
-    ))
+    """Voluptuous dropdown with stable string keys and readable labels.
+
+    This avoids SelectSelector option serialization mismatches on some HA builds.
+    """
+    return vol.In({value: label for value, label in options})
 
 
 def _selection_schema(current):
@@ -113,7 +114,7 @@ def _validate_details(selection, details):
     if "max" in str(sales.get("id", "")).lower():
         required.append("dynamic_max_weighted_cap_net_per_kwh")
     if any(details.get(k) in (None, "") for k in required) or ("dynamic_max_weighted_cap_net_per_kwh" in required and details.get("dynamic_max_weighted_cap_net_per_kwh", 0) <= 0):
-        return {"base": "dynamic_contract_incomplete"}
+        return {"base": "invalid_input"}
     return {}
 
 
