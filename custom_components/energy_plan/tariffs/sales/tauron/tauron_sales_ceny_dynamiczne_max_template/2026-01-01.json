@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "tauron_sales_ceny_dynamiczne_max_template",
+  "name": "TAURON Ceny Dynamiczne MAX (wymaga warunkow umowy)",
+  "kind": "sales",
+  "valid_from": "2026-01-01",
+  "valid_to": "2099-12-31",
+  "currency": "PLN",
+  "zones": {
+    "dynamic": "0.00"
+  },
+  "periods": [
+    {
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "start": 0,
+      "end": 24,
+      "zone": "dynamic"
+    }
+  ],
+  "fixed_monthly_net": "0.00",
+  "pricing_model": "dynamic_fixing_i",
+  "requires_contract_terms": true,
+  "source": "Szablon oferty; brak cennika indywidualnej umowy w zalacznikach",
+  "contract_fields_required": [
+    "markup_net_or_gross",
+    "monthly_fee",
+    "price_cap_and_averaging_rule",
+    "effective_dates"
+  ],
+  "warning": "0.00 to znacznik techniczny, NIE cena. Nie uzywac do wyliczen przed weryfikacja umowy."
+}

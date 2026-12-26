@@ -76,10 +76,88 @@ class _Wizard:
                 "distribution": await self.hass.async_add_executor_job(_read_catalog_sync, "distribution"),
             }
 
+    def _single_schema(self):
+        """One-page editor for data sources, primary and comparison tariffs."""
+        fields = {}
+        for kind in ("sales", "distribution"):
+            catalog = self._catalogs[kind]
+            providers = {"tauron": "TAURON" if kind == "sales" else "TAURON Dystrybucja"}
+            if any("tauron" not in key.lower() for key in catalog):
+                providers["example"] = "Inny / przykładowy"
+            _choice(fields, f"{kind}_provider", providers, self._draft)
+            choices = {key: item.get("name", key) for key, item in catalog.items()}
+            _choice(fields, f"{kind}_tariff", choices, self._draft)
+            _choice(fields, f"comparison_{kind}_provider", {"none": "Brak porównania", **providers}, self._draft)
+            _choice(fields, f"comparison_{kind}_tariff", {"none": "Brak porównania", **choices}, self._draft)
+        _choice(fields, "settlement_model", MODELS, self._draft)
+        _entity(fields, "grid_import_energy_sensor", self._draft, ("import_energy_entity", "grid_import_entity", "import_sensor", "import_entity"))
+        _entity(fields, "grid_export_energy_sensor", self._draft, ("export_energy_entity", "grid_export_entity", "export_sensor", "export_entity"))
+        _entity(fields, "rce_entity", self._draft)
+        for key, default in (("dynamic_markup_net_per_kwh", 0), ("dynamic_sales_monthly_net", 0),
+                             ("dynamic_max_weighted_cap_net_per_kwh", 0),
+                             ("sales_fixed_monthly_net", 0), ("distribution_fixed_monthly_net", 0),
+                             ("vat_percent", 23), ("net_metering_ratio", 0.8)):
+            fields[vol.Optional(key, default=self._draft.get(key, default))] = vol.All(
+                vol.Coerce(float), vol.Range(min=0, max=100 if key == "vat_percent" else None))
+        fields[vol.Optional("dynamic_contract_valid_from", default=self._draft.get("dynamic_contract_valid_from", ""))] = str
+        return vol.Schema(fields)
+
+    async def _single(self, user_input):
+        await self._ensure_catalog()
+        errors = {}
+        if user_input is not None:
+            for kind in ("sales", "distribution"):
+                selected = user_input.get(f"{kind}_tariff")
+                provider = user_input.get(f"{kind}_provider")
+                if selected and provider and ("tauron" if "tauron" in selected.lower() else "example") != provider:
+                    errors[f"{kind}_tariff"] = "invalid_input"
+                comparison = user_input.get(f"comparison_{kind}_tariff", "none")
+                cp = user_input.get(f"comparison_{kind}_provider", "none")
+                if comparison != "none" and ("tauron" if "tauron" in comparison.lower() else "example") != cp:
+                    errors[f"comparison_{kind}_tariff"] = "invalid_input"
+            sale = self._catalogs["sales"].get(user_input.get("sales_tariff"), {})
+            if sale.get("pricing_model") == "dynamic_fixing_i":
+                raw_date = user_input.get("dynamic_contract_valid_from", "")
+                try:
+                    date.fromisoformat(raw_date)
+                except (TypeError, ValueError):
+                    errors["dynamic_contract_valid_from"] = "invalid_input"
+            if not errors:
+                self._draft.update(user_input)
+                return await self._finish()
+        return self.async_show_form(step_id="single", data_schema=self._single_schema(), errors=errors)
+
+    async def async_step_single(self, user_input=None):
+        return await self._single(user_input)
+
+    def _provider_schema(self):
+        fields = {}
+        for kind, key in (("sales", "sales_provider"), ("distribution", "distribution_provider")):
+            providers = {"tauron": "TAURON" if kind == "sales" else "TAURON Dystrybucja"}
+            # Include provider IDs inferred from legacy catalogs for compatibility.
+            for item in self._catalogs[kind].values():
+                pid = "tauron" if "tauron" in item.get("id", "").lower() else "example"
+                providers.setdefault(pid, "Example / other" if pid == "example" else "TAURON")
+            _choice(fields, key, providers, self._draft)
+        return vol.Schema(fields)
+
+    async def _providers(self, user_input):
+        await self._ensure_catalog()
+        if user_input is not None:
+            self._draft.update(user_input)
+            return await self._tariffs(None)
+        return self.async_show_form(step_id="providers", data_schema=self._provider_schema())
+
+    async def async_step_providers(self, user_input=None):
+        return await self._single(user_input)
+
     def _tariff_schema(self):
         fields = {}
         for kind, key in (("sales", "sales_tariff"), ("distribution", "distribution_tariff")):
-            _choice(fields, key, {k: v.get("name", k) for k, v in self._catalogs[kind].items()}, self._draft)
+            provider = self._draft.get(f"{kind}_provider", "tauron")
+            choices = {k: v.get("name", k) for k, v in self._catalogs[kind].items()
+                       if ("tauron" if "tauron" in k.lower() else "example") == provider}
+            _choice(fields, key, choices, self._draft)
         _choice(fields, "settlement_model", MODELS, self._draft)
         return vol.Schema(fields)
 
@@ -163,7 +241,7 @@ class EnergyPlanConfigFlow(_Wizard, config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input=None):
         self._draft = {}
-        return await self._tariffs(user_input)
+        return await self._single(user_input)
 
     async def _finish(self):
         await self.async_set_unique_id(DOMAIN)
@@ -182,7 +260,7 @@ class EnergyPlanOptionsFlow(_Wizard, config_entries.OptionsFlow):
         self._draft = {**config_entry.data, **config_entry.options}
 
     async def async_step_init(self, user_input=None):
-        return await self._tariffs(user_input)
+        return await self._single(user_input)
 
     async def _finish(self):
         for new, old_keys in (

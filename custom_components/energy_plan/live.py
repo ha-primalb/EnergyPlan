@@ -169,13 +169,9 @@ class LiveJournal:
             deposit_factor=opts.get('deposit_factor',1.23),
             sales_fixed_net=opts.get('sales_fixed_monthly_net',0),
             distribution_fixed_net=opts.get('distribution_fixed_monthly_net',0),
-            dynamic_markup_net=opts.get('dynamic_markup_net_per_kwh', opts.get('dynamic_markup_net',0)),
-            dynamic_contract_verified=(bool(opts.get('dynamic_contract_valid_from'))
-                and opts.get('dynamic_markup_net_per_kwh') is not None
-                and opts.get('dynamic_sales_monthly_net') is not None
-                and (not 'max' in str(sales.get('id', '')).lower()
-                     or float(opts.get('dynamic_max_weighted_cap_net_per_kwh', 0)) > 0)),
-            dynamic_cap_gross=(float(opts['dynamic_max_weighted_cap_net_per_kwh']) * (1 + float(opts.get(CONF_VAT, 23)) / 100) if opts.get('dynamic_max_weighted_cap_net_per_kwh') else opts.get('dynamic_cap_gross') or None),
+            dynamic_markup_net=opts.get('dynamic_markup_net',0),
+            dynamic_contract_verified=opts.get('dynamic_contract_verified',False),
+            dynamic_cap_gross=opts.get('dynamic_cap_gross') or None,
             fee_components=catalogs.get('fees',[]))
 
     def compare_tariffs(self, catalogs):
