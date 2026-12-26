@@ -11,7 +11,7 @@ from .const import *
 from .tariffs.validator import zone_at
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry)]
+    entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry)]
     async_add_entities(entities)
 
 class BaseEnergySensor(SensorEntity):
@@ -238,4 +238,74 @@ class InvoicePreviewSensor(BaseEnergySensor):
             self._attr_native_value = None
             self._attr_extra_state_attributes = {"status":"unavailable", "reason":str(exc),
                 "note":"No fabricated invoice amount if required data are missing"}
+        self.async_write_ha_state()
+
+
+class MonthlyInvoiceSensor(BaseEnergySensor):
+    """Expose available partial monthly invoice without fabricating missing costs."""
+    _attr_native_unit_of_measurement = "PLN"
+    _attr_icon = "mdi:receipt-text"
+    def __init__(self, entry, variant):
+        super().__init__(entry, f"invoice_{variant}")
+        self.variant = variant
+        self._attr_name = f"EnergyPlan invoice {variant}"
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        data = self.hass.data[DOMAIN][self.entry.entry_id]
+        self.async_on_remove(data['journal'].subscribe(self._refresh))
+        self.async_on_remove(data['rce'].async_add_listener(self._refresh))
+        self.async_on_remove(data['tge'].async_add_listener(self._refresh))
+        self._refresh()
+    @callback
+    def _refresh(self):
+        data = self.hass.data[DOMAIN][self.entry.entry_id]
+        config = self.config
+        tariff = config.get('sales_tariff') if self.variant == 'main' else config.get('comparison_sales_tariff')
+        if self.variant == 'comparison':
+            self._attr_native_value = None
+            self._attr_extra_state_attributes = {'status': 'comparison_not_calculated', 'tariff': tariff, 'monthly': {}}
+        else:
+            try:
+                preview = data['journal'].invoice_preview(data)
+                amount = float(preview['estimated_to_date'])
+                month = dt_util.now().strftime('%Y-%m')
+                self._attr_native_value = amount
+                self._attr_extra_state_attributes = {'status': 'provisional', 'tariff': tariff,
+                    'monthly': {month: {'status': 'provisional', 'to_pay': amount,
+                        'import_kwh': preview.get('import_kwh'), 'export_kwh': preview.get('export_kwh')}}}
+            except (ValueError, TypeError, KeyError) as exc:
+                self._attr_native_value = None
+                self._attr_extra_state_attributes = {'status': 'unavailable', 'reason': str(exc), 'monthly': {}}
+        self.async_write_ha_state()
+
+class TGEThreeDaysSensor(BaseEnergySensor):
+    """Price points for yesterday, today and tomorrow, only when TGE supplied them."""
+    _attr_icon = 'mdi:chart-line'
+    _attr_name = 'EnergyPlan TGE three days'
+    def __init__(self, entry):
+        super().__init__(entry, 'tge_three_days')
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(self.hass.data[DOMAIN][self.entry.entry_id]['tge'].async_add_listener(self._refresh))
+        self._refresh()
+    @callback
+    def _refresh(self):
+        from datetime import timedelta
+        tge = self.hass.data[DOMAIN][self.entry.entry_id]['tge']
+        today = dt_util.now().date()
+        points = []
+        missing = []
+        for offset in (-1, 0, 1):
+            day = today + timedelta(days=offset)
+            prices = tge.cache.get(day.isoformat(), {})
+            if not prices:
+                missing.append(day.isoformat())
+                continue
+            for hour in range(1, 26):
+                value = prices.get(str(hour), prices.get(hour))
+                if value is not None:
+                    points.append({'x': f'{day.isoformat()}T{min(hour-1,23):02d}:00:00+01:00', 'y': float(value)})
+        self._attr_native_value = len(points)
+        self._attr_extra_state_attributes = {'points': points, 'missing_days': missing,
+            'unit': 'PLN/MWh', 'note': 'TGE Fixing I, source timestamps approximate on DST transition'}
         self.async_write_ha_state()

@@ -45,7 +45,7 @@ class LiveJournal:
         self.hass.async_create_task(self.async_sample())
 
     def _counter(self, key):
-        entity = self.entry.options.get(key, self.entry.data.get(key))
+        entity = self.entry.options.get(key, self.entry.data.get(key)) or self.entry.options.get('grid_import_energy_sensor' if key == CONF_IMPORT else 'grid_export_energy_sensor') or self.entry.data.get('grid_import_energy_sensor' if key == CONF_IMPORT else 'grid_export_energy_sensor')
         state = self.hass.states.get(entity) if entity else None
         if not state or state.state in ('unknown','unavailable'):
             raise ValueError(f'{key}: sensor missing/unavailable')
@@ -103,7 +103,7 @@ class LiveJournal:
         self.notify()
 
     def summary(self):
-        mode = self.entry.options.get('settlement_mode','net_billing_1h')
+        mode = self.entry.options.get('settlement_model', self.entry.options.get('settlement_mode', 'net_billing_1h'))
         now = dt_util.now()
         rows = [dict(r, rce_pln_mwh=self.rce.for_interval(r['timestamp'])) for r in self.rows if datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo("Europe/Warsaw")).year == now.year and datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo("Europe/Warsaw")).month == now.month]
         if mode == 'net_billing_1h':
@@ -114,15 +114,17 @@ class LiveJournal:
                 buckets[stamp.replace(minute=0, second=0, microsecond=0)].append(r)
             hourly = []
             for stamp, items in sorted(buckets.items()):
-                # Four complete quarter-hours, one identical hourly RCE price.
+                # Four complete quarter-hours; hourly arithmetic mean of quarter-hour RCE is provisional.
                 minutes = [datetime.fromisoformat(r['timestamp']).minute for r in items]
                 prices = {r.get('rce_pln_mwh') for r in items}
-                if len(items) != 4 or sorted(minutes) != [0,15,30,45] or len(prices) != 1:
-                    return {'mode':mode, 'status':'incomplete_hour_or_inconsistent_RCE', 'intervals':len(rows)}
+                if len(items) != 4 or sorted(minutes) != [0,15,30,45] or (None in prices and any(r['export_kwh'] > 0 for r in items)):
+                    return {'mode':mode, 'status':'incomplete_hour_or_missing_RCE', 'intervals':len(rows)}
                 hourly.append({'import_kwh':sum(r['import_kwh'] for r in items),
                                'export_kwh':sum(r['export_kwh'] for r in items),
-                               'rce_pln_mwh':items[0].get('rce_pln_mwh')})
+                               'rce_pln_mwh':(sum(float(r['rce_pln_mwh']) for r in items)/4 if None not in prices else None)})
             rows = hourly
+            if not rows:
+                return {'mode': mode, 'status': 'waiting_for_complete_hour', 'intervals': 0}
         if mode == 'net_billing_15min' and any(r['export_kwh'] > 0 and r.get('rce_pln_mwh') is None for r in rows):
             return {'mode':mode, 'status':'missing_RCE', 'intervals':len(rows)}
         result = settle(rows, mode,

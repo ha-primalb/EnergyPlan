@@ -1,0 +1,65 @@
+type: vertical-stack
+cards:
+  - type: markdown
+    content: |
+      # ⚡ EnergyPlan | Rozliczenie miesięczne
+      Sterowanie dostarcza integracja EnergyPlan. Nie są potrzebne dodatkowe helpery w `configuration.yaml`.
+  - type: horizontal-stack
+    cards:
+      - type: button
+        name: Wstecz
+        icon: mdi:chevron-left
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.energyplan_previous_month
+      - type: entity
+        entity: select.energyplan_billing_month
+        name: Miesiąc
+      - type: button
+        name: Dalej
+        icon: mdi:chevron-right
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.energyplan_next_month
+  - type: entities
+    entities:
+      - entity: select.energyplan_invoice_tariff
+        name: Taryfa
+  - type: markdown
+    content: >-
+      {% set month = states('select.energyplan_billing_month') %}
+      {% set variant = states('select.energyplan_invoice_tariff') %}
+      {% set entity = 'sensor.energyplan_invoice_comparison' if variant == 'Porównawcza' else 'sensor.energyplan_invoice_main' %}
+      {% set monthly = state_attr(entity, 'monthly') %}
+      {% set bill = monthly.get(month) if monthly is mapping else none %}
+      ## Faktura: {{ month }} · {{ variant }}
+      {% if bill is mapping %}
+      **Szacowana kwota do zapłaty:** {{ bill.get('to_pay', 'brak') }} PLN
+
+      Import: {{ bill.get('import_kwh', 'brak') }} kWh · Eksport: {{ bill.get('export_kwh', 'brak') }} kWh
+
+      ⚠️ **Wynik częściowy**, nie jest to faktura TAURON.
+      {% else %}
+      **Brak kompletnego rozliczenia za wybrany miesiąc.**
+      
+      Status: {{ state_attr(entity, 'status') or 'brak danych' }}.
+      {% endif %}
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: TGE Fixing I · wczoraj / dziś / jutro
+      show_states: false
+    graph_span: 3d
+    span:
+      start: day
+      offset: '-1d'
+    series:
+      - entity: sensor.energyplan_tge_three_days
+        name: Cena TGE (PLN/MWh)
+        type: line
+        data_generator: |
+          return (entity.attributes.points || []).map(p => [new Date(p.x).getTime(), Number(p.y)]);

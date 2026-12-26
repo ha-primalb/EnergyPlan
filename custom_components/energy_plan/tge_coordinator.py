@@ -20,7 +20,7 @@ class TGECoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         today = dt_util.now().date()
         from datetime import timedelta
-        for day in (today, today + timedelta(days=1)):
+        for day in (today - timedelta(days=1), today, today + timedelta(days=1)):
             try:
                 self.cache[day.isoformat()] = await fetch_fixing(self.hass, day)
                 self.last_error = None
