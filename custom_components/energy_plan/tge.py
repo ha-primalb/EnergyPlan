@@ -72,7 +72,9 @@ async def fetch_fixing(hass, delivery_date):
     headers = {
         'Accept': 'text/html,application/xhtml+xml',
         'Accept-Language': 'pl-PL,pl;q=0.9,en;q=0.6',
-        'User-Agent': 'Mozilla/5.0 (compatible; EnergyPlan/0.6; HomeAssistant)',
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Referer': 'https://tge.pl/',
+        'Cache-Control': 'no-cache',
     }
     last = None
     for attempt in range(2):
@@ -88,5 +90,5 @@ async def fetch_fixing(hass, delivery_date):
         except (aiohttp.ClientError, asyncio.TimeoutError, ConnectionResetError) as exc:
             last = exc
             if attempt < 1:
-                await asyncio.sleep((attempt + 1) * 2)
+                await asyncio.sleep(2 ** attempt * 2)
     raise ConnectionError(f'TGE Fixing I unavailable after 2 attempts: {last}')

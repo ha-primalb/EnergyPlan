@@ -70,7 +70,7 @@ class TGECoordinator(DataUpdateCoordinator):
     async def _async_update_data(self):
         today = dt_util.now().date()
         errors = []
-        for day in (today, today + timedelta(days=1)):
+        for day in (today - timedelta(days=1), today, today + timedelta(days=1)):
             key = day.isoformat()
             if self.cache.get(key):
                 continue
@@ -80,12 +80,6 @@ class TGECoordinator(DataUpdateCoordinator):
                 self.sources[key] = 'tge.pl:Fixing I'
             except Exception as exc:
                 errors.append(f'{key}: {type(exc).__name__}: {str(exc)[:100]}')
-                entity_id = self.entry.options.get('tge_fixing_i_entity') or self.entry.data.get('tge_fixing_i_entity')
-                state = self.hass.states.get(entity_id) if entity_id else None
-                prices = parse_ha_prices(state, day)
-                if prices:
-                    self.cache[key] = prices
-                    self.sources[key] = f'HA:{entity_id}'
         self.last_error = '; '.join(errors)[:400] if errors else None
         cutoff = (today - timedelta(days=400)).isoformat()
         for key in list(self.cache):
