@@ -5,6 +5,8 @@ from decimal import Decimal, InvalidOperation
 from html import unescape
 from html.parser import HTMLParser
 import re
+import asyncio
+import aiohttp
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 URL = 'https://tge.pl/energia-elektryczna-rdn?type=1'
@@ -62,9 +64,29 @@ def parse_fixing(html, delivery_date):
     return prices
 
 async def fetch_fixing(hass, delivery_date):
+    """Best-effort TGE HTML; bounded retries for resets/429/5xx.
+
+    TGE does not expose the PSE-style public JSON API. Never substitute Fixing II.
+    """
     session = async_get_clientsession(hass)
-    # TGE may change its HTML or block automated access. Fail closed.
-    async with session.get(URL, timeout=20, headers={'Accept':'text/html'}) as response:
-        response.raise_for_status()
-        html = await response.text()
-    return parse_fixing(html, delivery_date)
+    headers = {
+        'Accept': 'text/html,application/xhtml+xml',
+        'Accept-Language': 'pl-PL,pl;q=0.9,en;q=0.6',
+        'User-Agent': 'Mozilla/5.0 (compatible; EnergyPlan/0.6; HomeAssistant)',
+    }
+    last = None
+    for attempt in range(2):
+        try:
+            async with session.get(URL, timeout=aiohttp.ClientTimeout(total=12),
+                                   headers=headers, allow_redirects=True) as response:
+                if response.status in (429, 500, 502, 503, 504):
+                    raise aiohttp.ClientResponseError(response.request_info, response.history,
+                                                      status=response.status, message='TGE temporarily unavailable')
+                response.raise_for_status()
+                html = await response.text()
+            return parse_fixing(html, delivery_date)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ConnectionResetError) as exc:
+            last = exc
+            if attempt < 1:
+                await asyncio.sleep((attempt + 1) * 2)
+    raise ConnectionError(f'TGE Fixing I unavailable after 2 attempts: {last}')

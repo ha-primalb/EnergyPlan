@@ -93,6 +93,7 @@ class _Wizard:
         _entity(fields, "grid_import_energy_sensor", self._draft, ("import_energy_entity", "grid_import_entity", "import_sensor", "import_entity"))
         _entity(fields, "grid_export_energy_sensor", self._draft, ("export_energy_entity", "grid_export_entity", "export_sensor", "export_entity"))
         _entity(fields, "rce_entity", self._draft)
+        _entity(fields, "tge_fixing_i_entity", self._draft)
         for key, default in (("dynamic_markup_net_per_kwh", 0), ("dynamic_sales_monthly_net", 0),
                              ("dynamic_max_weighted_cap_net_per_kwh", 0),
                              ("sales_fixed_monthly_net", 0), ("distribution_fixed_monthly_net", 0),
@@ -188,6 +189,7 @@ class _Wizard:
         if self._draft.get("settlement_model") != "none":
             _entity(fields, "grid_export_energy_sensor", self._draft, ("export_energy_entity", "grid_export_entity", "export_sensor"))
             _entity(fields, "rce_entity", self._draft)
+        _entity(fields, "tge_fixing_i_entity", self._draft)
         return vol.Schema(fields)
 
     async def _tariffs(self, user_input):

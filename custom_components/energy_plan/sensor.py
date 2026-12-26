@@ -11,7 +11,7 @@ from .const import *
 from .tariffs.validator import zone_at
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry)]
+    entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry), TGEStatusSensor(entry)]
     async_add_entities(entities)
 
 class BaseEnergySensor(SensorEntity):
@@ -308,4 +308,24 @@ class TGEThreeDaysSensor(BaseEnergySensor):
         self._attr_native_value = len(points)
         self._attr_extra_state_attributes = {'points': points, 'missing_days': missing,
             'unit': 'PLN/MWh', 'note': 'TGE Fixing I, source timestamps approximate on DST transition'}
+        self.async_write_ha_state()
+
+
+class TGEStatusSensor(BaseEnergySensor):
+    _attr_name = 'EnergyPlan TGE source status'
+    _attr_icon = 'mdi:database-check-outline'
+    def __init__(self, entry):
+        super().__init__(entry, 'tge_source_status')
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(self.hass.data[DOMAIN][self.entry.entry_id]['tge'].async_add_listener(self._refresh))
+        self._refresh()
+    @callback
+    def _refresh(self):
+        tge = self.hass.data[DOMAIN][self.entry.entry_id]['tge']
+        today = dt_util.now().date().isoformat()
+        self._attr_native_value = 'ok' if tge.cache.get(today) else 'unavailable'
+        self._attr_extra_state_attributes = {'last_error': tge.last_error,
+            'cached_days': sorted(tge.cache), 'sources': tge.sources,
+            'note': 'Only validated Fixing I; missing values are never replaced by zero'}
         self.async_write_ha_state()
