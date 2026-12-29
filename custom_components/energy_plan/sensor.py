@@ -11,7 +11,7 @@ from .const import *
 from .tariffs.validator import zone_at
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry), TGEStatusSensor(entry)]
+    entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry), TGEStatusSensor(entry), MarketChartSensor(entry)]
     async_add_entities(entities)
 
 class BaseEnergySensor(SensorEntity):
@@ -328,4 +328,55 @@ class TGEStatusSensor(BaseEnergySensor):
         self._attr_extra_state_attributes = {'last_error': tge.last_error,
             'cached_days': sorted(tge.cache), 'sources': tge.sources,
             'note': 'Only validated Fixing I; missing values are never replaced by zero'}
+        self.async_write_ha_state()
+
+
+class MarketChartSensor(BaseEnergySensor):
+    """Market series for Lovelace and future read-only strategy calculations."""
+    _attr_name = "EnergyPlan market chart data"
+    _attr_icon = "mdi:chart-line"
+
+    def __init__(self, entry):
+        super().__init__(entry, "market_chart_data")
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        data = self.hass.data[DOMAIN][self.entry.entry_id]
+        self.async_on_remove(data["tge"].async_add_listener(self._refresh))
+        self.async_on_remove(data["rce"].async_add_listener(self._refresh))
+        self._refresh()
+
+    @callback
+    def _refresh(self):
+        from datetime import timedelta, time
+        data = self.hass.data[DOMAIN][self.entry.entry_id]
+        today = dt_util.now().date()
+        tz = ZoneInfo("Europe/Warsaw")
+        purchase = []
+        export = []
+        for offset in (-1, 0, 1):
+            day = today + timedelta(days=offset)
+            prices = data["tge"].cache.get(day.isoformat(), {})
+            for hour in range(1, 25):
+                value = prices.get(str(hour), prices.get(hour))
+                if value is None:
+                    continue
+                stamp = datetime.combine(day, time(hour - 1), tzinfo=tz)
+                purchase.append({"x": stamp.isoformat(), "y": round(float(value) / 1000, 6)})
+        for stamp, value in data["rce"].prices.items():
+            try:
+                instant = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                local = instant.astimezone(tz)
+                if abs((local.date() - today).days) <= 1:
+                    export.append({"x": local.isoformat(), "y": round(float(value) / 1000, 6)})
+            except (TypeError, ValueError, OverflowError):
+                continue
+        export.sort(key=lambda item: item["x"])
+        self._attr_native_value = len(purchase) + len(export)
+        self._attr_extra_state_attributes = {
+            "tge_fixing_i_pln_kwh": purchase,
+            "pse_rce_pln_kwh": export,
+            "status": "ok" if purchase and export else "partial",
+            "note": "Market prices only; no VAT, sales markup, distribution or prosumer multiplier. Do not interpret as final retail cost.",
+        }
         self.async_write_ha_state()

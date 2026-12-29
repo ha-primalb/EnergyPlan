@@ -1,0 +1,37 @@
+type: vertical-stack
+cards:
+  - type: markdown
+    content: >-
+      ## EnergyPlan | Ceny rynkowe
+      Wczoraj, dziś i jutro. Ceny rynkowe bez opłat dystrybucyjnych i VAT.
+      Brak danych oznacza przerwę na wykresie, nie cenę zero.
+  - type: entities
+    entities:
+      - sensor.energyplan_tge_source_status
+      - sensor.energyplan_market_chart_data
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Zakup TGE Fixing I i eksport PSE RCE (PLN/kWh)
+    graph_span: 3d
+    span:
+      start: day
+      offset: '-1d'
+    yaxis:
+      - decimals: 3
+    series:
+      - entity: sensor.energyplan_market_chart_data
+        name: TGE Fixing I (rynek zakupu)
+        type: line
+        data_generator: |
+          return (entity.attributes.tge_fixing_i_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]);
+      - entity: sensor.energyplan_market_chart_data
+        name: PSE RCE (rynek eksportu)
+        type: line
+        data_generator: |
+          return (entity.attributes.pse_rce_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]);
+  - type: markdown
+    content: >-
+      **Pełna cena zakupu** wymaga jeszcze godzinowego doliczenia narzutu
+      sprzedawcy, składników dystrybucyjnych G12w, podatków i opłat.
+      Ten wykres nie udaje pełnego kosztu zakupu ani należności za eksport.
