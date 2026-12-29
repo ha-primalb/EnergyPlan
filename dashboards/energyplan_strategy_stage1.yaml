@@ -1,0 +1,41 @@
+type: vertical-stack
+cards:
+  - type: markdown
+    content: |
+      ## EnergyPlan | Ceny i strategia (etap 1)
+      Cena zakupu obejmuje składnik sprzedaży, taryfową stawkę dystrybucji,
+      skonfigurowane dodatkowe opłaty zmienne i VAT. Opłaty stałe nie są
+      kosztem krańcowym kWh. Wartość eksportu to RCE + skonfigurowany dodatek.
+      **Brak danych lub niewypełnione opłaty oznaczają wynik częściowy.**
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Ceny zakupu i eksportu (PLN/kWh)
+    graph_span: 3d
+    span:
+      start: day
+      offset: '-1d'
+    now:
+      show: true
+    series:
+      - entity: sensor.energyplan_market_chart_data
+        name: Zakup brutto (zmienne)
+        type: line
+        data_generator: |
+          return entity.attributes.purchase_total_gross_pln_kwh || [];
+      - entity: sensor.energyplan_market_chart_data
+        name: Eksport (RCE + dodatek)
+        type: line
+        data_generator: |
+          return entity.attributes.export_value_pln_kwh || [];
+      - entity: sensor.energyplan_market_chart_data
+        name: TGE netto
+        type: line
+        data_generator: |
+          return entity.attributes.tge_fixing_i_pln_kwh || [];
+  - type: entities
+    title: Dane i diagnostyka
+    entities:
+      - sensor.energyplan_market_chart_data
+      - sensor.energyplan_tge_three_days
+      - sensor.energyplan_tge_source_status

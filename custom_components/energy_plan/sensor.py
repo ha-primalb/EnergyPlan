@@ -9,6 +9,8 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.util import dt as dt_util
 from .const import *
 from .tariffs.validator import zone_at
+from .market_costs import interval_cost
+from .strategy import recommend
 
 async def async_setup_entry(hass, entry, async_add_entities):
     entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry), TGEStatusSensor(entry), MarketChartSensor(entry)]
@@ -126,10 +128,10 @@ class TGEPriceSensor(BaseEnergySensor):
         coordinator = self.hass.data[DOMAIN][self.entry.entry_id]["tge"]
         now = dt_util.now()
         day = now.date() + timedelta(days=1 if self.day == "tomorrow" else 0)
-        prices = (coordinator.data or {}).get(day.isoformat(), {})
+        prices = coordinator.cache.get(day.isoformat(), {})
         # Hourly contracts H01 = 00:00-01:00, H24 = 23:00-24:00.
         # Tomorrow sensor exposes the day's mean, not a future 'current hour'.
-        value = (sum(prices.values()) / len(prices)) if self.day == "tomorrow" and prices else prices.get(now.hour + 1)
+        value = (sum(prices.values()) / len(prices)) if self.day == "tomorrow" and prices else prices.get(str(now.hour + 1), prices.get(now.hour + 1))
         self._attr_native_value = round(value / 1000, 6) if value is not None else None
         self._attr_extra_state_attributes = {
             "delivery_date": day.isoformat(), "source": "TGE RDN Fixing I",
@@ -248,7 +250,7 @@ class MonthlyInvoiceSensor(BaseEnergySensor):
     def __init__(self, entry, variant):
         super().__init__(entry, f"invoice_{variant}")
         self.variant = variant
-        self._attr_name = f"EnergyPlan invoice {variant}"
+        self._attr_name = f"Invoice {variant}"
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
         data = self.hass.data[DOMAIN][self.entry.entry_id]
@@ -292,7 +294,7 @@ class MonthlyInvoiceSensor(BaseEnergySensor):
 class TGEThreeDaysSensor(BaseEnergySensor):
     """Price points for yesterday, today and tomorrow, only when TGE supplied them."""
     _attr_icon = 'mdi:chart-line'
-    _attr_name = 'EnergyPlan TGE three days'
+    _attr_name = 'TGE three days'
     def __init__(self, entry):
         super().__init__(entry, 'tge_three_days')
     async def async_added_to_hass(self):
@@ -323,7 +325,7 @@ class TGEThreeDaysSensor(BaseEnergySensor):
 
 
 class TGEStatusSensor(BaseEnergySensor):
-    _attr_name = 'EnergyPlan TGE source status'
+    _attr_name = 'TGE source status'
     _attr_icon = 'mdi:database-check-outline'
     def __init__(self, entry):
         super().__init__(entry, 'tge_source_status')
@@ -344,7 +346,7 @@ class TGEStatusSensor(BaseEnergySensor):
 
 class MarketChartSensor(BaseEnergySensor):
     """Market series for Lovelace and future read-only strategy calculations."""
-    _attr_name = "EnergyPlan market chart data"
+    _attr_name = "Market chart data"
     _attr_icon = "mdi:chart-line"
 
     def __init__(self, entry):
@@ -382,9 +384,31 @@ class MarketChartSensor(BaseEnergySensor):
                     export.append({"x": local.isoformat(), "y": round(float(value) / 1000, 6)})
             except (TypeError, ValueError, OverflowError):
                 continue
+        # Build full marginal purchase cost with the tariff valid at each hour.
+        config = self.config
+        sales = data['sales'].get(config.get(CONF_SALES))
+        dist = data['distribution'].get(config.get(CONF_DISTRIBUTION))
+        total, sales_series, distribution_series, other_series = [], [], [], []
+        if sales and dist:
+            for item in purchase:
+                stamp = datetime.fromisoformat(item['x'])
+                costs = interval_cost(stamp, item['y'] * 1000, sales, dist, config)
+                if costs is None:
+                    continue
+                for target, field in ((total, 'total'), (sales_series, 'sales'),
+                                      (distribution_series, 'distribution'), (other_series, 'other')):
+                    target.append({'x': item['x'], 'y': costs[field]})
+        uplift = float(config.get('export_uplift_net_per_kwh', 0))
+        export_value = [{'x': item['x'], 'y': round(item['y'] + uplift, 6)} for item in export]
         export.sort(key=lambda item: item["x"])
         self._attr_native_value = len(purchase) + len(export)
         self._attr_extra_state_attributes = {
+            "purchase_total_gross_pln_kwh": total,
+            "purchase_sales_gross_pln_kwh": sales_series,
+            "purchase_distribution_gross_pln_kwh": distribution_series,
+            "purchase_other_gross_pln_kwh": other_series,
+            "export_value_pln_kwh": export_value,
+            "export_uplift_net_pln_kwh": uplift,
             "tge_fixing_i_pln_kwh": purchase,
             "pse_rce_pln_kwh": export,
             "status": "ok" if purchase and export else "partial",

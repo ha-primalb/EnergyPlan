@@ -79,6 +79,12 @@ class _Wizard:
     def _single_schema(self):
         """One-page editor for data sources, primary and comparison tariffs."""
         fields = {}
+        for key, default in (("battery_degradation_pln_kwh", 0.15),
+                             ("battery_roundtrip_efficiency", 0.90),
+                             ("export_uplift_net_per_kwh", 0),
+                             ("additional_variable_fees_net_per_kwh", 0)):
+            fields[vol.Optional(key, default=self._draft.get(key, default))] = vol.All(
+                vol.Coerce(float), vol.Range(min=0, max=1 if key == "battery_roundtrip_efficiency" else None))
         for kind in ("sales", "distribution"):
             catalog = self._catalogs[kind]
             providers = {"tauron": "TAURON" if kind == "sales" else "TAURON Dystrybucja"}
