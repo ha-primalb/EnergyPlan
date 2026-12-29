@@ -265,17 +265,28 @@ class MonthlyInvoiceSensor(BaseEnergySensor):
             self._attr_native_value = None
             self._attr_extra_state_attributes = {'status': 'comparison_not_calculated', 'tariff': tariff, 'monthly': {}}
         else:
-            try:
-                preview = data['journal'].invoice_preview(data)
-                amount = float(preview['estimated_to_date'])
-                month = dt_util.now().strftime('%Y-%m')
-                self._attr_native_value = amount
-                self._attr_extra_state_attributes = {'status': 'provisional', 'tariff': tariff,
-                    'monthly': {month: {'status': 'provisional', 'to_pay': amount,
-                        'import_kwh': preview.get('import_kwh'), 'export_kwh': preview.get('export_kwh')}}}
-            except (ValueError, TypeError, KeyError) as exc:
-                self._attr_native_value = None
-                self._attr_extra_state_attributes = {'status': 'unavailable', 'reason': str(exc), 'monthly': {}}
+            months = sorted({datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo('Europe/Warsaw')).strftime('%Y-%m')
+                             for r in data['journal'].rows})
+            monthly = {}
+            errors = {}
+            for month in months:
+                try:
+                    preview = data['journal'].invoice_preview(data, month=month)
+                    monthly[month] = {
+                        'status': 'provisional', 'to_pay': float(preview['estimated_to_date']),
+                        'import_kwh': preview.get('import_kwh'),
+                        'export_kwh': preview.get('export_kwh'),
+                        'tariff_date': month,
+                    }
+                except (ValueError, TypeError, KeyError) as exc:
+                    errors[month] = str(exc)
+            current = dt_util.now().strftime('%Y-%m')
+            self._attr_native_value = monthly.get(current, {}).get('to_pay')
+            self._attr_extra_state_attributes = {
+                'status': 'provisional' if monthly else 'unavailable',
+                'tariff': tariff, 'monthly': monthly, 'missing_months': errors,
+                'note': 'Historical tariff version selected per measured interval; only available measured data, not an official invoice',
+            }
         self.async_write_ha_state()
 
 class TGEThreeDaysSensor(BaseEnergySensor):

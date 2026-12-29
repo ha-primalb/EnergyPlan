@@ -1,0 +1,258 @@
+{
+  "schema_version": 1,
+  "id": "tauron_sales_g13_2026",
+  "name": "TAURON Sprzedaz GZE G13 (od 01.02.2027)",
+  "kind": "sales",
+  "valid_from": "2027-02-01",
+  "valid_to": "2099-12-31",
+  "currency": "PLN",
+  "zones": {
+    "morning": "0.5350",
+    "afternoon": "0.8780",
+    "other": "0.4810"
+  },
+  "periods": [
+    {
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "start": 0,
+      "end": 7,
+      "zone": "other"
+    },
+    {
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "start": 7,
+      "end": 13,
+      "zone": "morning"
+    },
+    {
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "start": 13,
+      "end": 19,
+      "zone": "other"
+    },
+    {
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "start": 19,
+      "end": 22,
+      "zone": "afternoon"
+    },
+    {
+      "days": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "start": 22,
+      "end": 24,
+      "zone": "other"
+    }
+  ],
+  "fixed_monthly_net": "13.94",
+  "source": "TAURON Sprzedaz GZE, taryfa Gx, tekst jednolity 01.02.2027, tabela 1-4 (PDF uzytkownika). Dotyczy taryfy GZE, nie Ceny Dynamiczne MAX.",
+  "pricing_model": "fixed",
+  "clock_mode": "fixed_winter_time",
+  "holidays_as_sunday": false,
+  "fixed_sales_fee_monthly_net": "13.94",
+  "seasonal_periods": [
+    {
+      "months": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "periods": [
+        {
+          "days": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "start": 0,
+          "end": 7,
+          "zone": "other"
+        },
+        {
+          "days": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "start": 7,
+          "end": 13,
+          "zone": "morning"
+        },
+        {
+          "days": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "start": 13,
+          "end": 19,
+          "zone": "other"
+        },
+        {
+          "days": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "start": 19,
+          "end": 22,
+          "zone": "afternoon"
+        },
+        {
+          "days": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "start": 22,
+          "end": 24,
+          "zone": "other"
+        }
+      ]
+    },
+    {
+      "months": [
+        1,
+        2,
+        3,
+        10,
+        11,
+        12
+      ],
+      "periods": [
+        {
+          "days": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "start": 0,
+          "end": 7,
+          "zone": "other"
+        },
+        {
+          "days": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "start": 7,
+          "end": 13,
+          "zone": "morning"
+        },
+        {
+          "days": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "start": 13,
+          "end": 16,
+          "zone": "other"
+        },
+        {
+          "days": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "start": 16,
+          "end": 21,
+          "zone": "afternoon"
+        },
+        {
+          "days": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6
+          ],
+          "start": 21,
+          "end": 24,
+          "zone": "other"
+        }
+      ]
+    }
+  ]
+}

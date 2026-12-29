@@ -2,6 +2,7 @@ from __future__ import annotations
 from pathlib import Path
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.event import async_track_time_change
 from .const import DOMAIN
 from .tariffs.validator import load_catalog, TariffError
 from .billing.v05 import fee_breakdown
@@ -31,6 +32,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = catalogs
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_options_updated))
+    async def _refresh_tariffs(_now):
+        updated = await hass.async_add_executor_job(_load_catalogs)
+        hass.data[DOMAIN][entry.entry_id].update({"sales": updated["sales"], "distribution": updated["distribution"]})
+    entry.async_on_unload(async_track_time_change(hass, _refresh_tariffs, hour=0, minute=1, second=0))
     return True
 
 def _load_catalogs():

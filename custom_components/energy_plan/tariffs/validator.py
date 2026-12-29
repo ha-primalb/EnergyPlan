@@ -103,7 +103,7 @@ def validate(data, expected_kind=None):
                 money(value)
     return data
 
-def load_catalog(root:Path,kind:str):
+def load_catalog(root:Path,kind:str,on_date=None):
     result={}
     for path in sorted((root/kind).glob('*.json')):
         try:
@@ -113,6 +113,26 @@ def load_catalog(root:Path,kind:str):
             result[item['id']]=item
         except (OSError,json.JSONDecodeError,TariffError) as exc:
             raise TariffError(f'{path.name}: {exc}') from exc
+    # Resolve provider-first tariff versions by the requested date.
+    day = on_date or date.today()
+    if isinstance(day, str):
+        day = date.fromisoformat(day)
+    for folder in sorted((root/kind).glob('*/*')):
+        if not folder.is_dir():
+            continue
+        eligible = []
+        for path in folder.glob('????-??-??.json'):
+            try:
+                if date.fromisoformat(path.stem) <= day:
+                    eligible.append(path)
+            except ValueError:
+                continue
+        if not eligible:
+            continue
+        path = max(eligible)
+        item = validate(json.loads(path.read_text(encoding='utf-8')),kind)
+        if item['valid_from'] <= day.isoformat() <= item['valid_to']:
+            result[item['id']] = item
     return result
 
 def _easter(year):
@@ -150,3 +170,28 @@ def zone_at(tariff,when:datetime):
         if day in p['days'] and p['start']<=clock.hour<p['end']:
             return p['zone']
     return None
+
+
+def tariff_versions(root: Path, kind: str, tariff_id: str):
+    """Return all immutable versions for an ID, never the currently active rate.
+
+    Reject overlapping effective dates. A gap remains a gap, not a guessed rate.
+    """
+    if not tariff_id or '/' in tariff_id or '..' in tariff_id:
+        raise TariffError('Invalid tariff identifier')
+    versions = []
+    for path in sorted((Path(root) / kind).glob('*/' + tariff_id + '/????-??-??.json')):
+        item = validate(json.loads(path.read_text(encoding='utf-8')), kind)
+        if item['id'] != tariff_id:
+            raise TariffError('Tariff ID does not match folder')
+        versions.append(item)
+    if not versions:
+        path = Path(root) / kind / (tariff_id + '.json')
+        if not path.is_file():
+            raise TariffError('Unknown tariff ID: ' + tariff_id)
+        versions = [validate(json.loads(path.read_text(encoding='utf-8')), kind)]
+    versions.sort(key=lambda x: x['valid_from'])
+    for a, b in zip(versions, versions[1:]):
+        if a['valid_to'] >= b['valid_from']:
+            raise TariffError('Overlapping tariff versions: ' + tariff_id)
+    return versions

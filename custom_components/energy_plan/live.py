@@ -135,17 +135,23 @@ class LiveJournal:
         result['status'] = self.status
         return result
 
-    def invoice_preview(self, catalogs):
+    def invoice_preview(self, catalogs, month=None):
         from .const import CONF_SALES, CONF_DISTRIBUTION, CONF_VAT
         opts = {**self.entry.data, **self.entry.options}
-        sales = catalogs['sales'].get(opts.get(CONF_SALES))
-        dist = catalogs['distribution'].get(opts.get(CONF_DISTRIBUTION))
-        if sales is None or dist is None:
-            raise ValueError('Select both tariffs in Options')
+        from pathlib import Path
+        from .tariffs.validator import tariff_versions
+        root = Path(__file__).parent / 'tariffs'
+        sales = tariff_versions(root, 'sales', opts.get(CONF_SALES))
+        dist = tariff_versions(root, 'distribution', opts.get(CONF_DISTRIBUTION))
         now = dt_util.now()
+        target_month = month or now.strftime('%Y-%m')
+        from datetime import date
+        date.fromisoformat(target_month + '-01')
+        if target_month > now.strftime('%Y-%m'):
+            raise ValueError('Future months cannot be invoiced')
         rows = [dict(r, rce_pln_mwh=self.rce.for_interval(r['timestamp']),
                      tge_pln_mwh=self.tge.for_interval(r['timestamp'])) for r in self.rows
-                if (lambda t: t.year == now.year and t.month == now.month)(datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo('Europe/Warsaw')))]
+                if datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo('Europe/Warsaw')).strftime('%Y-%m') == target_month]
         mode = opts.get('settlement_mode','net_billing_1h')
         if mode == 'net_billing_1h':
             from collections import defaultdict
@@ -165,7 +171,7 @@ class LiveJournal:
                                'rce_pln_mwh':group[0].get('rce_pln_mwh'),
                                'tge_pln_mwh':group[0].get('tge_pln_mwh')})
             rows = hourly
-        return calculate_live(rows, [sales], [dist], mode=mode,
+        return calculate_live(rows, sales, dist, mode=mode,
             vat=opts.get(CONF_VAT,23), opust=opts.get('opust_factor',0.7),
             opening_kwh=opts.get('opening_kwh',0), opening_deposit=opts.get('opening_deposit',0),
             deposit_factor=opts.get('deposit_factor',1.23),
