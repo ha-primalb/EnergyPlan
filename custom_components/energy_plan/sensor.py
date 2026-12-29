@@ -9,11 +9,10 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.util import dt as dt_util
 from .const import *
 from .tariffs.validator import zone_at
-from .market_costs import interval_cost
-from .strategy import recommend
+from .strategy import decide
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry), TGEStatusSensor(entry), MarketChartSensor(entry)]
+    entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry), TGEStatusSensor(entry), MarketChartSensor(entry), StrategySensor(entry, "status"), StrategySensor(entry, "pv"), StrategySensor(entry, "battery"), StrategySensor(entry, "heat"), StrategySensor(entry, "dhw")]
     async_add_entities(entities)
 
 class BaseEnergySensor(SensorEntity):
@@ -384,34 +383,69 @@ class MarketChartSensor(BaseEnergySensor):
                     export.append({"x": local.isoformat(), "y": round(float(value) / 1000, 6)})
             except (TypeError, ValueError, OverflowError):
                 continue
-        # Build full marginal purchase cost with the tariff valid at each hour.
         config = self.config
         sales = data['sales'].get(config.get(CONF_SALES))
         dist = data['distribution'].get(config.get(CONF_DISTRIBUTION))
-        total, sales_series, distribution_series, other_series = [], [], [], []
-        if sales and dist:
-            for item in purchase:
-                stamp = datetime.fromisoformat(item['x'])
-                costs = interval_cost(stamp, item['y'] * 1000, sales, dist, config)
-                if costs is None:
-                    continue
-                for target, field in ((total, 'total'), (sales_series, 'sales'),
-                                      (distribution_series, 'distribution'), (other_series, 'other')):
-                    target.append({'x': item['x'], 'y': costs[field]})
+        total = []
+        for item in purchase:
+            when = datetime.fromisoformat(item['x'])
+            if not sales or not dist:
+                continue
+            sz, dz = zone_at(sales, when), zone_at(dist, when)
+            if sz is None or dz is None:
+                continue
+            model = sales.get('pricing_model', 'fixed')
+            if model == 'dynamic_fixing_i':
+                sale = item['y'] + float(config.get('dynamic_markup_net_per_kwh', 0))
+            elif model == 'fixed':
+                sale = float(sales['zones'][sz])
+            else:
+                continue
+            delivery = float(dist['zones'][dz])
+            extra = float(config.get('additional_variable_fees_net_per_kwh', 0))
+            vat = 1 + float(config.get('vat_percent', 23)) / 100
+            total.append({'x': item['x'], 'y': round((sale + delivery + extra) * vat, 6)})
         uplift = float(config.get('export_uplift_net_per_kwh', 0))
         export_value = [{'x': item['x'], 'y': round(item['y'] + uplift, 6)} for item in export]
         export.sort(key=lambda item: item["x"])
         self._attr_native_value = len(purchase) + len(export)
         self._attr_extra_state_attributes = {
             "purchase_total_gross_pln_kwh": total,
-            "purchase_sales_gross_pln_kwh": sales_series,
-            "purchase_distribution_gross_pln_kwh": distribution_series,
-            "purchase_other_gross_pln_kwh": other_series,
             "export_value_pln_kwh": export_value,
-            "export_uplift_net_pln_kwh": uplift,
+            "purchase_coverage": f"{len(total)}/{len(purchase)}",
             "tge_fixing_i_pln_kwh": purchase,
             "pse_rce_pln_kwh": export,
             "status": "ok" if purchase and export else "partial",
             "note": "Market prices only; no VAT, sales markup, distribution or prosumer multiplier. Do not interpret as final retail cost.",
         }
+        self.async_write_ha_state()
+
+class StrategySensor(BaseEnergySensor):
+    """Read-only state suitable for guarded HA automations."""
+    _attr_icon = "mdi:robot-outline"
+    def __init__(self, entry, kind):
+        super().__init__(entry, f"strategy_{kind}")
+        self.kind = kind
+        self._attr_name = f"Strategy {kind}"
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        data = self.hass.data[DOMAIN][self.entry.entry_id]
+        self.async_on_remove(data['tge'].async_add_listener(self._refresh))
+        self.async_on_remove(data['rce'].async_add_listener(self._refresh))
+        self.async_on_remove(async_track_time_change(self.hass, self._tick, minute=0, second=0))
+        self._refresh()
+
+    @callback
+    def _tick(self, now):
+        self._refresh()
+
+    @callback
+    def _refresh(self):
+        # Conservative until operational inputs are explicitly configured.
+        result = decide(None, None, float(self.config.get('battery_degradation_pln_kwh', 0.15)),
+                        float(self.config.get('battery_roundtrip_efficiency', 0.90)))
+        self._attr_native_value = result[self.kind]
+        self._attr_extra_state_attributes = {**result, 'advisory_only': True,
+            'automation_allowed': False, 'reason': 'SOC, forecast, load and equipment constraints not configured'}
         self.async_write_ha_state()

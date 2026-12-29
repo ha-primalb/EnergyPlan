@@ -85,6 +85,7 @@ class _Wizard:
                              ("additional_variable_fees_net_per_kwh", 0)):
             fields[vol.Optional(key, default=self._draft.get(key, default))] = vol.All(
                 vol.Coerce(float), vol.Range(min=0, max=1 if key == "battery_roundtrip_efficiency" else None))
+
         for kind in ("sales", "distribution"):
             catalog = self._catalogs[kind]
             providers = {"tauron": "TAURON" if kind == "sales" else "TAURON Dystrybucja"}

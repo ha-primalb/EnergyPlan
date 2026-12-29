@@ -1,0 +1,103 @@
+type: vertical-stack
+cards:
+  - type: markdown
+    content: |
+      # EnergyPlan | Laboratorium strategii
+      **Tryb diagnostyczny.** Decyzje są tylko informacyjne; `hold` oznacza brak zgody na sterowanie.
+      Ceny zakupu są krańcowe: bez opłat miesięcznych. Brakujące składniki taryfy trzeba uzupełnić.
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: gauge
+        entity: sensor.energyplan_combined_price_gross
+        name: Cena łączna teraz
+        min: 0
+        max: 2
+      - type: gauge
+        entity: sensor.energyplan_distribution_price_gross
+        name: Dystrybucja teraz
+        min: 0
+        max: 1
+  - type: entities
+    title: Sygnały strategii
+    show_header_toggle: false
+    entities:
+      - entity: sensor.energyplan_strategy_status
+        name: Gotowość strategii
+      - entity: sensor.energyplan_strategy_pv
+        name: Energia PV
+      - entity: sensor.energyplan_strategy_battery
+        name: Magazyn
+      - entity: sensor.energyplan_strategy_heat
+        name: Ogrzewanie
+      - entity: sensor.energyplan_strategy_dhw
+        name: CWU
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Zakup całkowity vs eksport (wczoraj/dziś/jutro)
+    graph_span: 3d
+    span:
+      start: day
+      offset: '-1d'
+    now:
+      show: true
+    series:
+      - entity: sensor.energyplan_market_chart_data
+        name: Zakup brutto zmienny
+        type: line
+        data_generator: |
+          return entity.attributes.purchase_total_gross_pln_kwh || [];
+      - entity: sensor.energyplan_market_chart_data
+        name: Eksport z dodatkiem
+        type: line
+        data_generator: |
+          return entity.attributes.export_value_pln_kwh || [];
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Ceny źródłowe TGE i PSE
+    graph_span: 3d
+    span:
+      start: day
+      offset: '-1d'
+    series:
+      - entity: sensor.energyplan_market_chart_data
+        name: TGE PLN/kWh
+        data_generator: |
+          return entity.attributes.tge_fixing_i_pln_kwh || [];
+      - entity: sensor.energyplan_market_chart_data
+        name: RCE PLN/kWh
+        data_generator: |
+          return entity.attributes.pse_rce_pln_kwh || [];
+  - type: entities
+    title: Kontrola cen i danych
+    entities:
+      - sensor.energyplan_market_chart_data
+      - sensor.energyplan_tge_three_days
+      - sensor.energyplan_tge_source_status
+      - sensor.energyplan_tge_fixing_i_today_price
+      - sensor.energyplan_tge_fixing_i_tomorrow_price
+      - sensor.energyplan_pse_rce_current
+      - sensor.energyplan_sales_price_gross
+      - sensor.energyplan_distribution_price_gross
+      - sensor.energyplan_combined_price_gross
+  - type: entities
+    title: Rozliczenia i jakość danych
+    entities:
+      - sensor.energyplan_import_source_status
+      - sensor.energyplan_export_source_status
+      - sensor.energyplan_settlement_status
+      - sensor.energyplan_settlement_import
+      - sensor.energyplan_settlement_export
+      - sensor.energyplan_settlement_credit
+      - sensor.energyplan_invoice_main
+      - sensor.energyplan_invoice_comparison
+  - type: markdown
+    content: |
+      ## Zasada podłączania automatyzacji
+      Automatyzacja może reagować wyłącznie, gdy `sensor.energyplan_strategy_status`
+      ma stan `advisory` **oraz** atrybut `automation_allowed: true`.
+      W tym etapie wszystkie sygnały mają `automation_allowed: false`.
+      Nie podłączaj ich jeszcze do przełączników pompy, CWU ani falownika.
