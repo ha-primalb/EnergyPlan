@@ -24,6 +24,7 @@ class BaseEnergySensor(SensorEntity):
         # Explicit object id is independent of the selected HA area/device name.
         # HA may still append _2 if the requested id is already registered.
         self._attr_suggested_object_id = f"energyplan_{suffix}"
+        self.entity_id = f"sensor.energyplan_{suffix}"
         self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}, "name": "EnergyPlan", "manufacturer": "Community"}
     @property
     def config(self):
