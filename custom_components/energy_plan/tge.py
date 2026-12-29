@@ -9,7 +9,14 @@ import asyncio
 import aiohttp
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-URL = 'https://tge.pl/energia-elektryczna-rdn?type=1'
+URL = 'https://tge.pl/energia-elektryczna-rdn'
+
+
+def fixing_url(delivery_date):
+    # dateShow selects the exchange SESSION date, one day before delivery.
+    session_date = delivery_date - timedelta(days=1)
+    return f'{URL}?dateShow={session_date:%d-%m-%Y}&type=1'
+
 
 class _Rows(HTMLParser):
     def __init__(self):
@@ -79,7 +86,7 @@ async def fetch_fixing(hass, delivery_date):
     last = None
     for attempt in range(2):
         try:
-            async with session.get(URL, timeout=aiohttp.ClientTimeout(total=12),
+            async with session.get(fixing_url(delivery_date), timeout=aiohttp.ClientTimeout(total=12),
                                    headers=headers, allow_redirects=True) as response:
                 if response.status in (429, 500, 502, 503, 504):
                     raise aiohttp.ClientResponseError(response.request_info, response.history,
