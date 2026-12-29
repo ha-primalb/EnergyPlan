@@ -17,10 +17,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 class BaseEnergySensor(SensorEntity):
     _attr_should_poll = False
-    _attr_has_entity_name = True
+    _attr_has_entity_name = False
     def __init__(self, entry, suffix):
         self.entry = entry
         self._attr_unique_id = f"{entry.entry_id}_{suffix}"
+        # Explicit object id is independent of the selected HA area/device name.
+        # HA may still append _2 if the requested id is already registered.
+        self._attr_suggested_object_id = f"energyplan_{suffix}"
         self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}, "name": "EnergyPlan", "manufacturer": "Community"}
     @property
     def config(self):

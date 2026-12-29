@@ -23,6 +23,7 @@ class MonthSelect(SelectEntity):
     _attr_icon = 'mdi:calendar-month'
     def __init__(self, entry):
         self._attr_unique_id = f'{entry.entry_id}_billing_month'
+        self._attr_suggested_object_id = 'energyplan_billing_month'
         self._attr_options = months_back()
         self._attr_current_option = self._attr_options[-1]
         self._attr_device_info = {'identifiers': {(DOMAIN, entry.entry_id)}, 'name': 'EnergyPlan'}
@@ -41,6 +42,7 @@ class TariffSelect(SelectEntity):
     _attr_options = ['Główna', 'Porównawcza']
     def __init__(self, entry):
         self._attr_unique_id = f'{entry.entry_id}_invoice_tariff'
+        self._attr_suggested_object_id = 'energyplan_invoice_tariff'
         self._attr_current_option = 'Główna'
         self._attr_device_info = {'identifiers': {(DOMAIN, entry.entry_id)}, 'name': 'EnergyPlan'}
     def select_option(self, option):
@@ -57,6 +59,7 @@ class MonthButton(ButtonEntity):
         self.direction = direction
         self._attr_name = 'EnergyPlan ' + ('previous month' if direction < 0 else 'next month')
         self._attr_unique_id = f'{entry.entry_id}_month_{direction}'
+        self._attr_suggested_object_id = 'energyplan_previous_month' if direction < 0 else 'energyplan_next_month'
         self._attr_icon = 'mdi:chevron-left' if direction < 0 else 'mdi:chevron-right'
         self._attr_device_info = {'identifiers': {(DOMAIN, entry.entry_id)}, 'name': 'EnergyPlan'}
     async def async_press(self):
