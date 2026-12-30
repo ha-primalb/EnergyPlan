@@ -69,6 +69,17 @@ def _entity(fields, key, current, aliases=(), default=None):
 
 
 class _Wizard:
+    def _pv_forecast_default(self):
+        """Prefer an existing entity with an actual parseable hourly kWh forecast."""
+        from .pv_forecast import parse_pv_forecast
+        matches = []
+        for state in self.hass.states.async_all('sensor'):
+            if 'forecast' not in state.entity_id and 'solar' not in state.entity_id:
+                continue
+            if parse_pv_forecast(state.attributes):
+                matches.append(state.entity_id)
+        return sorted(matches)[0] if matches else None
+
     def _solarman_default(self, entity_id):
         """Suggest a Solarman entity only if it really exists in this HA."""
         return entity_id if self.hass.states.get(entity_id) is not None else None
@@ -108,7 +119,7 @@ class _Wizard:
         _entity(fields, "strategy_battery_charge_entity", self._draft, default=self._solarman_default("sensor.inverter_total_battery_charge"))
         _entity(fields, "strategy_battery_discharge_entity", self._draft, default=self._solarman_default("sensor.inverter_total_battery_discharge"))
         _entity(fields, "strategy_home_energy_entity", self._draft)
-        _entity(fields, "strategy_pv_forecast_entity", self._draft)
+        _entity(fields, "strategy_pv_forecast_entity", self._draft, default=self._pv_forecast_default())
         for key, default, maximum in (("strategy_battery_capacity_kwh", 15, 1000),
                                       ("strategy_dhw_day_hours", 1, 16),
                                       ("strategy_dhw_night_hours", 1, 8),
