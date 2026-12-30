@@ -69,6 +69,10 @@ def _entity(fields, key, current, aliases=(), default=None):
 
 
 class _Wizard:
+    def _solarman_default(self, entity_id):
+        """Suggest a Solarman entity only if it really exists in this HA."""
+        return entity_id if self.hass.states.get(entity_id) is not None else None
+
     async def _ensure_catalog(self):
         if not hasattr(self, "_catalogs"):
             self._catalogs = {
@@ -100,9 +104,9 @@ class _Wizard:
         _entity(fields, "grid_import_energy_sensor", self._draft, ("import_energy_entity", "grid_import_entity", "import_sensor", "import_entity"))
         _entity(fields, "grid_export_energy_sensor", self._draft, ("export_energy_entity", "grid_export_entity", "export_sensor", "export_entity"))
         _entity(fields, "strategy_soc_entity", self._draft, default="sensor.inverter_battery")
-        _entity(fields, "strategy_pv_energy_entity", self._draft)
-        _entity(fields, "strategy_battery_charge_entity", self._draft)
-        _entity(fields, "strategy_battery_discharge_entity", self._draft)
+        _entity(fields, "strategy_pv_energy_entity", self._draft, default=self._solarman_default("sensor.inverter_total_pv_generation"))
+        _entity(fields, "strategy_battery_charge_entity", self._draft, default=self._solarman_default("sensor.inverter_total_battery_charge"))
+        _entity(fields, "strategy_battery_discharge_entity", self._draft, default=self._solarman_default("sensor.inverter_total_battery_discharge"))
         _entity(fields, "strategy_home_energy_entity", self._draft)
         _entity(fields, "strategy_pv_forecast_entity", self._draft)
         for key, default, maximum in (("strategy_battery_capacity_kwh", 15, 1000),
