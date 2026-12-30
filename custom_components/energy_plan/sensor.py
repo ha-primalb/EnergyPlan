@@ -345,6 +345,9 @@ class TGEStatusSensor(BaseEnergySensor):
         self._attr_native_value = 'ok' if tge.cache.get(today) else 'unavailable'
         self._attr_extra_state_attributes = {'last_error': tge.last_error,
             'cached_days': sorted(tge.cache), 'sources': tge.sources,
+            'last_success': tge.last_success,
+            'today_hours': len(tge.cache.get(today, {})),
+            'missing_days': [(dt_util.now().astimezone(ZoneInfo('Europe/Warsaw')).date() + timedelta(days=d)).isoformat() for d in (-1, 0, 1) if not tge.cache.get((dt_util.now().astimezone(ZoneInfo('Europe/Warsaw')).date() + timedelta(days=d)).isoformat())],
             'note': 'Only validated Fixing I; missing values are never replaced by zero'}
         self.async_write_ha_state()
 

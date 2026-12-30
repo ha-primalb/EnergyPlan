@@ -22,9 +22,9 @@ def parse_ha_prices(state, delivery_date):
     unit = str(state.attributes.get('unit_of_measurement', '')).lower()
     if unit not in ('pln/mwh', 'zł/mwh', 'zl/mwh'):
         return None  # Never mix PLN/kWh with PLN/MWh
-    key = 'prices_today' if delivery_date == dt_util.now().date() else 'prices_tomorrow'
+    key = 'prices_today' if delivery_date == dt_util.now().astimezone(PL).date() else 'prices_tomorrow'
     # A date-specific array is required: yesterday cannot be inferred from today.
-    if delivery_date not in (dt_util.now().date(), dt_util.now().date() + timedelta(days=1)):
+    if delivery_date not in (dt_util.now().astimezone(PL).date(), dt_util.now().astimezone(PL).date() + timedelta(days=1)):
         return None
     values = state.attributes.get(key)
     if not isinstance(values, list):
@@ -62,16 +62,18 @@ class TGECoordinator(DataUpdateCoordinator):
         self.sources = {}
         self.failed_attempts = {}
         self.backfill_batch_size = 3
+        self.last_success = None
 
     async def async_start(self):
         saved = await self.store.async_load() or {}
         self.cache = saved.get('cache', {})
         self.sources = saved.get('sources', {})
         self.failed_attempts = saved.get('failed_attempts', {})
+        self.last_success = saved.get('last_success')
         await self.async_refresh()
 
     async def _async_update_data(self):
-        today = dt_util.now().date()
+        today = dt_util.now().astimezone(PL).date()
         errors = []
         # Current prices first, then a small batch of missing month days.
         month_start = today.replace(day=1)
@@ -96,9 +98,25 @@ class TGECoordinator(DataUpdateCoordinator):
                         pass
                 attempted_history += 1
             try:
-                prices = await fetch_fixing(self.hass, day)
+                prices = None
+                source = 'tge.pl:Fixing I'
+                direct_error = None
+                try:
+                    prices = await fetch_fixing(self.hass, day)
+                except Exception as exc:
+                    direct_error = exc
+                if prices is None and not is_history:
+                    entity_id = (self.entry.options.get('tge_fixing_i_entity')
+                                 or self.entry.data.get('tge_fixing_i_entity'))
+                    if entity_id:
+                        prices = parse_ha_prices(self.hass.states.get(entity_id), day)
+                        if prices:
+                            source = f'ha_entity:{entity_id}'
+                if prices is None:
+                    raise direct_error or ValueError('No valid TGE Fixing I prices')
                 self.cache[key] = prices
-                self.sources[key] = 'tge.pl:Fixing I'
+                self.sources[key] = source
+                self.last_success = now.isoformat()
                 self.failed_attempts.pop(key, None)
             except Exception as exc:
                 self.failed_attempts[key] = now.isoformat()
@@ -110,7 +128,7 @@ class TGECoordinator(DataUpdateCoordinator):
                 self.cache.pop(key, None)
                 self.sources.pop(key, None)
                 self.failed_attempts.pop(key, None)
-        await self.store.async_save({'cache': self.cache, 'sources': self.sources, 'failed_attempts': self.failed_attempts})
+        await self.store.async_save({'cache': self.cache, 'sources': self.sources, 'failed_attempts': self.failed_attempts, 'last_success': self.last_success})
         # A connection reset must not bring down the whole EnergyPlan coordinator.
         # An empty cache is not a successful price: sensors stay unavailable.
         if self.last_error:
