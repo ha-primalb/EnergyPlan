@@ -164,7 +164,13 @@ class TGECoordinator(DataUpdateCoordinator):
         return dict(self.cache)
 
     def for_interval(self, timestamp):
-        local = datetime.fromisoformat(timestamp).astimezone(PL)
+        from datetime import UTC
+        t = datetime.fromisoformat(timestamp)
+        # Journal timestamps are naive UTC; naive inputs must not be
+        # interpreted as server-local time (the lookup would miss the cache).
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=UTC)
+        local = t.astimezone(PL)
         day = self.cache.get(local.date().isoformat(), {})
         value = day.get(str(local.hour + 1), day.get(local.hour + 1))
         return value if value is not None else None

@@ -114,7 +114,8 @@ class LiveJournal:
                     self.notify()
                     return
                 self.rows.append({'timestamp':old['timestamp'], 'import_kwh':round(di,6),
-                                  'export_kwh':round(de,6), 'rce_pln_mwh':rce})
+                                  'export_kwh':round(de,6), 'rce_pln_mwh':rce,
+                                  'tge_pln_mwh':self.tge.for_interval(old['timestamp'])})
                 self.status = 'ok' if rce is not None or de == 0 else 'rce_missing'
         else:
             self.status = 'baseline_set'
@@ -146,8 +147,18 @@ class LiveJournal:
         mode = self._settlement_mode(opts)
         opust, opening_kwh, opening_pln, deposit_factor = self._settle_params(opts)
         now = dt_util.now()
-        rows = [dict(r, rce_pln_mwh=self.rce.for_interval(r['timestamp'])) for r in self.rows if datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo("Europe/Warsaw")).year == now.year and datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo("Europe/Warsaw")).month == now.month]
+        rows = []
+        for r in self.rows:
+            if datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo("Europe/Warsaw")).year == now.year and datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo("Europe/Warsaw")).month == now.month:
+                row = dict(r)
+                # The journal stores the RCE price recorded at sample time; the
+                # live cache only holds recent days, so it is a backfill for
+                # gaps, never an override of what was measured.
+                if row.get('rce_pln_mwh') is None:
+                    row['rce_pln_mwh'] = self.rce.for_interval(row['timestamp'])
+                rows.append(row)
         rce_missing = 0
+        partial_hours = 0
         if mode == 'net_billing_1h':
             from collections import defaultdict
             buckets = defaultdict(list)
@@ -156,20 +167,25 @@ class LiveJournal:
                 buckets[stamp.replace(minute=0, second=0, microsecond=0)].append(r)
             hourly = []
             for _stamp, items in sorted(buckets.items()):
-                # Four complete quarter-hours are required. A missing RCE price
-                # only blocks the balance when the hour contains an export that
-                # would need to be valued; pure-import hours keep their kWh.
+                # A missing RCE price only blocks the balance for hours that
+                # contain an export which would need to be valued; pure-import
+                # hours keep their measured kWh. A partial current hour is
+                # billed from its recorded samples instead of blocking the
+                # whole month.
                 minutes = [datetime.fromisoformat(r['timestamp']).minute for r in items]
-                if len(items) != 4 or sorted(minutes) != [0,15,30,45]:
-                    return {'mode':mode, 'status':'incomplete_hour_or_missing_RCE', 'intervals':len(rows)}
-                prices = {r.get('rce_pln_mwh') for r in items}
-                if None in prices and any(r['export_kwh'] > 0 for r in items):
-                    return {'mode':mode, 'status':'incomplete_hour_or_missing_RCE', 'intervals':len(rows)}
-                if None in prices:
+                prices = [r.get('rce_pln_mwh') for r in items]
+                complete = len(items) == 4 and sorted(minutes) == [0,15,30,45]
+                has_rce = all(p is not None for p in prices)
+                exported = any(r['export_kwh'] > 0 for r in items)
+                if not has_rce and exported:
+                    return {'mode':mode, 'status':'missing_RCE_for_export', 'intervals':len(rows)}
+                if not has_rce:
                     rce_missing += 1
+                if not complete:
+                    partial_hours += 1
                 hourly.append({'import_kwh':sum(r['import_kwh'] for r in items),
                                'export_kwh':sum(r['export_kwh'] for r in items),
-                               'rce_pln_mwh':(sum(float(r['rce_pln_mwh']) for r in items)/4 if None not in prices else None)})
+                               'rce_pln_mwh':(sum(float(p) for p in prices)/len(prices) if has_rce else None)})
             rows = hourly
             if not rows:
                 return {'mode': mode, 'status': 'waiting_for_complete_hour', 'intervals': 0}
@@ -182,8 +198,14 @@ class LiveJournal:
                         opening_kwh=opening_kwh,
                         opening_pln=opening_pln,
                         deposit_factor=deposit_factor)
-        result['status'] = 'rce_missing' if rce_missing else self.status
         result['rce_missing_hours'] = rce_missing
+        result['partial_hours'] = partial_hours
+        if partial_hours:
+            result['status'] = 'incomplete_current_hour'
+        elif rce_missing:
+            result['status'] = 'rce_missing'
+        else:
+            result['status'] = self.status
         return result
 
     def invoice_preview(self, catalogs, month=None):
@@ -201,9 +223,17 @@ class LiveJournal:
         date.fromisoformat(target_month + '-01')
         if target_month > now.strftime('%Y-%m'):
             raise ValueError('Future months cannot be invoiced')
-        rows = [dict(r, rce_pln_mwh=self.rce.for_interval(r['timestamp']),
-                      tge_pln_mwh=self.tge.for_interval(r['timestamp'])) for r in self.rows
-                 if datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo('Europe/Warsaw')).strftime('%Y-%m') == target_month]
+        rows = []
+        for r in self.rows:
+            if datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo('Europe/Warsaw')).strftime('%Y-%m') == target_month:
+                row = dict(r)
+                # Journal-recorded prices win; live caches (RCE ~3 days, TGE
+                # month backfill) only fill rows recorded during an outage.
+                if row.get('rce_pln_mwh') is None:
+                    row['rce_pln_mwh'] = self.rce.for_interval(row['timestamp'])
+                if row.get('tge_pln_mwh') is None:
+                    row['tge_pln_mwh'] = self.tge.for_interval(row['timestamp'])
+                rows.append(row)
         dynamic_sales = any(v.get('pricing_model') == 'dynamic_fixing_i' for v in sales)
         mode = self._settlement_mode(opts)
         opust, opening_kwh, opening_pln, deposit_factor = self._settle_params(opts)
@@ -214,10 +244,16 @@ class LiveJournal:
                 t = datetime.fromisoformat(r['timestamp'])
                 buckets[t.replace(minute=0,second=0,microsecond=0)].append(r)
             hourly = []
+            skipped = 0
             for t, group in sorted(buckets.items()):
                 minutes = sorted(datetime.fromisoformat(r['timestamp']).minute for r in group)
                 if minutes != [0,15,30,45]:
-                    raise ValueError('Incomplete hour: missing 15-minute samples')
+                    # A partial current hour is excluded from the invoice.
+                    # Exports inside it could not be priced reliably.
+                    if any(r['export_kwh'] > 0 for r in group):
+                        raise ValueError('Incomplete hour with export: cannot price the invoice')
+                    skipped += 1
+                    continue
                 # Prices missing on part of the samples are averaged over the
                 # available ones. A missing RCE still blocks the invoice only
                 # for hours that contain an export which needs to be valued.
@@ -254,10 +290,13 @@ class LiveJournal:
         rce_missing = sum(1 for r in rows if r.get('export_kwh') and r.get('rce_pln_mwh') is None)
         tge_missing = sum(1 for r in rows if r.get('tge_pln_mwh') is None) if dynamic_sales else 0
         result['rce_missing_hours'] = rce_missing
+        result['incomplete_hours'] = skipped
         if dynamic_sales:
             result['tge_missing_hours'] = tge_missing
         if rce_missing or tge_missing:
             result['status'] = 'provisional_with_missing_prices'
+        elif skipped:
+            result['status'] = 'provisional_with_incomplete_hours'
         return result
 
     def compare_tariffs(self, catalogs):

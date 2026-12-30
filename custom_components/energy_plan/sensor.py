@@ -225,7 +225,7 @@ class SettlementSensor(BaseEnergySensor):
         status = summary.get("status", "unknown")
         if self.kind == "status":
             self._attr_native_value = status
-        elif status not in ("ok", "rce_missing"):
+        elif status not in ("ok", "rce_missing", "incomplete_current_hour"):
             self._attr_native_value = None
         elif self.kind == "import":
             self._attr_native_value = float(summary.get("import_kwh",0))

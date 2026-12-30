@@ -62,6 +62,10 @@ class RCECoordinator(DataUpdateCoordinator):
 
     def for_interval(self, timestamp):
         from datetime import datetime
-        t = datetime.fromisoformat(timestamp).astimezone(UTC)
-        key = t.replace(second=0, microsecond=0).isoformat()
+        t = datetime.fromisoformat(timestamp)
+        # Journal timestamps are naive UTC; naive inputs must not be
+        # interpreted as server-local time (the lookup would miss the cache).
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=UTC)
+        key = t.astimezone(UTC).replace(second=0, microsecond=0).isoformat()
         return self.prices.get(key)
