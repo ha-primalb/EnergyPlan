@@ -1,3 +1,6 @@
+> Kanoniczny opis: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+> Ten dokument: luka styczeń 2027 w stawkach GZE, historia wersji taryf — pogłębienie tematyczne.
+
 # Historical billing and tariff versions
 
 `tariff_versions()` loads all effective-dated JSON versions for a tariff ID. The billing engine selects the version for the date of each measurement interval, not the date when the dashboard is opened. The `monthly` attribute of the main invoice sensor contains separately calculated available months. An incomplete month is reported in `missing_months`, never filled with fabricated rates or zero values.

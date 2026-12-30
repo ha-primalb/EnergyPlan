@@ -9,7 +9,7 @@ v = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(v)
 
 def sample():
-    return json.loads((path.parent / 'sales/example_sales_flat.json').read_text())
+    return json.loads((path.parent / 'sales/example/example_sales_flat/2026-01-01.json').read_text())
 
 def test_example_valid():
     assert v.validate(sample(), 'sales')['kind'] == 'sales'

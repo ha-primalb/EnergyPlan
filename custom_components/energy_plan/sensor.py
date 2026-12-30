@@ -32,6 +32,10 @@ class BaseEnergySensor(SensorEntity):
     def config(self):
         return {**self.entry.data, **self.entry.options}
 
+def _config_value(config, canonical, *legacy):
+    """Canonical config key first, legacy fallback for pre-v0.5 entries."""
+    return config.get(canonical) or next((config.get(k) for k in legacy if config.get(k)), None)
+
 class PriceSensor(BaseEnergySensor):
     _attr_native_unit_of_measurement = "PLN/kWh"
     _attr_icon = "mdi:currency-usd"
@@ -91,7 +95,12 @@ class SourceSensor(BaseEnergySensor):
         self._refresh()
         self.async_write_ha_state()
     def _refresh(self):
-        entity = self.config.get(self.key)
+        if self.key == CONF_IMPORT:
+            entity = _config_value(self.config, CONF_GRID_IMPORT,
+                                   "import_energy_entity", "grid_import_entity", "import_sensor", CONF_IMPORT)
+        else:
+            entity = _config_value(self.config, CONF_GRID_EXPORT,
+                                   "export_energy_entity", "grid_export_entity", "export_sensor", CONF_EXPORT)
         state = self.hass.states.get(entity) if entity else None
         if not entity:
             status = "not_configured"
@@ -169,7 +178,7 @@ class SettlementSensor(BaseEnergySensor):
         try:
             summary = journal.summary()
         except (ValueError, TypeError, KeyError) as exc:
-            summary = {"status":f"error: {exc}", "mode":self.entry.options.get("settlement_mode")}
+            summary = {"status":f"error: {exc}", "mode":_config_value(self.config, CONF_SETTLEMENT, "settlement_mode")}
         status = summary.get("status", "unknown")
         if self.kind == "status":
             self._attr_native_value = status
@@ -402,7 +411,7 @@ class MarketChartSensor(BaseEnergySensor):
                 continue
             model = sales.get('pricing_model', 'fixed')
             if model == 'dynamic_fixing_i':
-                sale = item['y'] + float(config.get('dynamic_markup_net_per_kwh', 0))
+                sale = item['y'] + float(config.get(CONF_DYNAMIC_MARKUP, 0))
             elif model == 'fixed':
                 sale = float(sales['zones'][sz])
             else:
@@ -448,12 +457,22 @@ class StrategySensor(BaseEnergySensor):
 
     @callback
     def _refresh(self):
-        # Conservative until operational inputs are explicitly configured.
+        # Conservative until operational inputs are explicitly configured:
+        # report the specific missing inputs instead of a generic reason.
+        missing = [
+            key for key in ('strategy_soc_entity', 'strategy_pv_forecast_entity',
+                            'strategy_pv_peak_kwp')
+            if not self.config.get(key)
+        ]
+        reason = (
+            'missing inputs: ' + ', '.join(missing)
+            if missing else 'operational inputs configured; decision logic pending (stage 1 is advisory only)'
+        )
         result = decide(None, None, float(self.config.get('battery_degradation_pln_kwh', 0.15)),
                         float(self.config.get('battery_roundtrip_efficiency', 0.90)))
         self._attr_native_value = result[self.kind]
         self._attr_extra_state_attributes = {**result, 'advisory_only': True,
-            'automation_allowed': False, 'reason': 'SOC, forecast, load and equipment constraints not configured'}
+            'automation_allowed': False, 'reason': reason}
         self.async_write_ha_state()
 
 
@@ -571,7 +590,7 @@ class StrategyScheduleSensor(BaseEnergySensor):
             raw = data['tge'].cache.get(t.date().isoformat(), {}).get(str(t.hour + 1))
             if sales.get('pricing_model') == 'dynamic_fixing_i':
                 if raw is None: continue
-                sale = float(raw) / 1000 + float(config.get('dynamic_markup_net_per_kwh', 0))
+                sale = float(raw) / 1000 + float(config.get(CONF_DYNAMIC_MARKUP, 0))
             elif sales.get('pricing_model', 'fixed') == 'fixed':
                 sale = float(sales['zones'][zone_s])
             else: continue

@@ -1,3 +1,6 @@
+> Kanoniczny opis: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+> Ten dokument: strategia PV/SOC, `decide` — pogłębienie tematyczne.
+
 # EnergyPlan strategy stage 1
 Read-only indicative recommendations. No inverter, battery, heating or DHW controls are sent.
 
@@ -11,3 +14,17 @@ No recommendation to heat/DHW or discharge a battery is issued without load,
 thermal constraints, SOC, forecasts, reserve and equipment power limits.
 Battery cost = configured degradation PLN per discharged kWh; efficiency
 is tracked separately for future dispatch evaluation.
+
+## Ograniczenia (stage 1)
+
+`StrategySensor` still calls `decide(None, None, ...)` — SOC and forecast
+are not passed to the decision logic, so the recommendation is
+deterministic and advisory-only (`automation_allowed` is always false).
+The `reason` attribute lists the specific missing inputs:
+
+- `strategy_soc_entity` not configured (SOC 0–100 %),
+- `strategy_pv_forecast_entity` not configured (hourly forecast),
+- `strategy_pv_peak_kwp` not configured (kWp used by the Open-Meteo estimate).
+
+Dependencies not yet modeled: household load profile, thermal (DHW/heating)
+constraints, reserve requirements and equipment power limits.

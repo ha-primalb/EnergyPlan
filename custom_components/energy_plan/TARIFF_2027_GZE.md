@@ -1,3 +1,6 @@
+> Kanoniczny opis: [`../../docs/ARCHITECTURE.md`](../../docs/ARCHITECTURE.md).
+> Ten dokument: taryfa GZE od 2027-02-01 (stosowane stawki) — pogłębienie tematyczne.
+
 # TAURON Sprzedaz GZE: 01.02.2027
 
 Source: user-supplied Taryfa_GZE_Gx.pdf, consolidated text dated 1 February 2027, tables 1-4. Net PLN/kWh: G11 all 0.5549; G12 day 0.6210, night 0.4690; G12w peak 0.6980, offpeak 0.4690; G13 morning 0.5350, afternoon 0.8780, other 0.4810. Monthly fixed net PLN 13.94 for all. Gross values in PDF assume VAT 23%.

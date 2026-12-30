@@ -9,7 +9,10 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.event import async_track_time_change
 from homeassistant.core import callback
 from homeassistant.util import dt as dt_util
-from .const import CONF_IMPORT, CONF_EXPORT
+from .const import (CONF_GRID_IMPORT, CONF_GRID_EXPORT, CONF_SETTLEMENT,
+                    CONF_DYNAMIC_MARKUP, CONF_DYNAMIC_CAP, CONF_DYNAMIC_VERIFIED,
+                    CONF_VAT, DEFAULT_VAT,
+                    CONF_IMPORT, CONF_EXPORT)
 from .billing.settlement import settle
 from .billing.live_preview import calculate_live
 
@@ -45,7 +48,14 @@ class LiveJournal:
         self.hass.async_create_task(self.async_sample())
 
     def _counter(self, key):
-        entity = self.entry.options.get(key, self.entry.data.get(key)) or self.entry.options.get('grid_import_energy_sensor' if key == CONF_IMPORT else 'grid_export_energy_sensor') or self.entry.data.get('grid_import_energy_sensor' if key == CONF_IMPORT else 'grid_export_energy_sensor')
+        # Canonical grid_* keys first; legacy aliases for pre-v0.5 entries.
+        opts = {**self.entry.data, **self.entry.options}
+        if key == CONF_IMPORT:
+            aliases = ("import_energy_entity", "grid_import_entity", "import_sensor")
+        else:
+            aliases = ("export_energy_entity", "grid_export_entity", "export_sensor")
+        canonical = CONF_GRID_IMPORT if key == CONF_IMPORT else CONF_GRID_EXPORT
+        entity = opts.get(canonical) or next((opts.get(k) for k in aliases if opts.get(k)), None)
         state = self.hass.states.get(entity) if entity else None
         if not state or state.state in ('unknown','unavailable'):
             raise ValueError(f'{key}: sensor missing/unavailable')
@@ -102,8 +112,27 @@ class LiveJournal:
         await self.store.async_save({'rows':self.rows, 'baseline':self.baseline})
         self.notify()
 
+    def _opts(self):
+        # Canonical keys first, legacy fallback for pre-v0.5 entries.
+        return {**self.entry.data, **self.entry.options}
+
+    @staticmethod
+    def _settlement_mode(opts):
+        # Canonical key first; legacy `settlement_mode` only for pre-v0.5 entries.
+        return opts.get(CONF_SETTLEMENT) or opts.get('settlement_mode') or 'net_billing_1h'
+
+    @staticmethod
+    def _settle_params(opts):
+        opust = opts.get('net_metering_ratio', opts.get('opust_factor', 0.7))
+        opening_kwh = opts.get('opening_kwh', 0)
+        opening_pln = opts.get('opening_deposit', 0)
+        deposit_factor = opts.get('deposit_factor', 1.23)
+        return opust, opening_kwh, opening_pln, deposit_factor
+
     def summary(self):
-        mode = self.entry.options.get('settlement_model', self.entry.options.get('settlement_mode', 'net_billing_1h'))
+        opts = self._opts()
+        mode = self._settlement_mode(opts)
+        opust, opening_kwh, opening_pln, deposit_factor = self._settle_params(opts)
         now = dt_util.now()
         rows = [dict(r, rce_pln_mwh=self.rce.for_interval(r['timestamp'])) for r in self.rows if datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo("Europe/Warsaw")).year == now.year and datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo("Europe/Warsaw")).month == now.month]
         if mode == 'net_billing_1h':
@@ -128,10 +157,10 @@ class LiveJournal:
         if mode == 'net_billing_15min' and any(r['export_kwh'] > 0 and r.get('rce_pln_mwh') is None for r in rows):
             return {'mode':mode, 'status':'missing_RCE', 'intervals':len(rows)}
         result = settle(rows, mode,
-                        opust=self.entry.options.get('opust_factor',0.7),
-                        opening_kwh=self.entry.options.get('opening_kwh',0),
-                        opening_pln=self.entry.options.get('opening_deposit',0),
-                        deposit_factor=self.entry.options.get('deposit_factor',1.23))
+                        opust=opust,
+                        opening_kwh=opening_kwh,
+                        opening_pln=opening_pln,
+                        deposit_factor=deposit_factor)
         result['status'] = self.status
         return result
 
@@ -152,7 +181,8 @@ class LiveJournal:
         rows = [dict(r, rce_pln_mwh=self.rce.for_interval(r['timestamp']),
                      tge_pln_mwh=self.tge.for_interval(r['timestamp'])) for r in self.rows
                 if datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo('Europe/Warsaw')).strftime('%Y-%m') == target_month]
-        mode = opts.get('settlement_mode','net_billing_1h')
+        mode = self._settlement_mode(opts)
+        opust, opening_kwh, opening_pln, deposit_factor = self._settle_params(opts)
         if mode == 'net_billing_1h':
             from collections import defaultdict
             buckets = defaultdict(list)
@@ -171,15 +201,23 @@ class LiveJournal:
                                'rce_pln_mwh':group[0].get('rce_pln_mwh'),
                                'tge_pln_mwh':group[0].get('tge_pln_mwh')})
             rows = hourly
+        # The wizard stores the contract cap NET (PLN/kWh); calculate_live
+        # expects GROSS, so convert with the configured VAT. Legacy
+        # `dynamic_cap_gross` entries already hold a gross value.
+        cap_net = opts.get(CONF_DYNAMIC_CAP)
+        if cap_net:
+            dynamic_cap_gross = float(cap_net) * (1 + float(opts.get(CONF_VAT, DEFAULT_VAT)) / 100)
+        else:
+            dynamic_cap_gross = float(opts.get('dynamic_cap_gross')) if opts.get('dynamic_cap_gross') else None
         return calculate_live(rows, sales, dist, mode=mode,
-            vat=opts.get(CONF_VAT,23), opust=opts.get('opust_factor',0.7),
-            opening_kwh=opts.get('opening_kwh',0), opening_deposit=opts.get('opening_deposit',0),
-            deposit_factor=opts.get('deposit_factor',1.23),
+            vat=opts.get(CONF_VAT, DEFAULT_VAT), opust=opust,
+            opening_kwh=opening_kwh, opening_deposit=opening_pln,
+            deposit_factor=deposit_factor,
             sales_fixed_net=opts.get('sales_fixed_monthly_net',0),
             distribution_fixed_net=opts.get('distribution_fixed_monthly_net',0),
-            dynamic_markup_net=opts.get('dynamic_markup_net',0),
-            dynamic_contract_verified=opts.get('dynamic_contract_verified',False),
-            dynamic_cap_gross=opts.get('dynamic_cap_gross') or None,
+            dynamic_markup_net=float(opts.get(CONF_DYNAMIC_MARKUP, opts.get('dynamic_markup_net', 0))),
+            dynamic_contract_verified=bool(opts.get(CONF_DYNAMIC_VERIFIED, False)),
+            dynamic_cap_gross=dynamic_cap_gross,
             fee_components=catalogs.get('fees',[]))
 
     def compare_tariffs(self, catalogs):

@@ -1,3 +1,6 @@
+> Kanoniczny opis: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+> Ten dokument: poprawka warstwy danych TGE Fixing I — pogłębienie tematyczne.
+
 # EnergyPlan TGE Fixing I data-layer repair
 
 - TGE website is not the same as the PSE public RCE JSON API. Fixing I must not be replaced by Fixing II, RCE, Nord Pool or forecasts.

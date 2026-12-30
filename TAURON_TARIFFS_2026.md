@@ -1,3 +1,6 @@
+> Kanoniczny opis: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+> Ten dokument: taryfy TAURON 2026 (GZE/dystrybucja) — pogłębienie tematyczne.
+
 # EnergyPlan: TAURON tariffs 2026
 
 Based on the two user-supplied 2026 tariff PDFs (sales GZE and TAURON Dystrybucja).

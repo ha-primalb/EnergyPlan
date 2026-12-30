@@ -1,3 +1,6 @@
+> Kanoniczny opis: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+> Ten dokument: notatka o architekturze modułowej (ProfileManager, history) — pogłębienie tematyczne.
+
 # EnergyPlan: modular architecture (incremental)
 
 This release introduces provider-first tariff selection, versioned provider directories,

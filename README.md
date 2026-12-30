@@ -1,4 +1,11 @@
-# EnergyPlan v0.1.0 (technical preview)
+# EnergyPlan
+
+Custom integration for Home Assistant. Separate sales and distribution tariff catalogs, strict JSON validation, current **illustrative** gross variable prices, and basic HA sensor availability checks.
+
+## Wersja
+
+Aktualna wersja: **0.5.0-alpha.3** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
+Pełny changelog: [`RELEASE_NOTES_INTEGRATED.md`](RELEASE_NOTES_INTEGRATED.md).
 
 Custom integration for Home Assistant. Separate sales and distribution tariff catalogs, strict JSON validation, current **illustrative** gross variable prices, and basic HA sensor availability checks.
 
@@ -102,3 +109,16 @@ Plik [`dashboards/energy_plan_example.yaml`](dashboards/energy_plan_example.yaml
 ## Zmiana nazwy na EnergyPlan
 
 Zobacz [RENAME_NOTES.md](RENAME_NOTES.md). Zmiana domeny HA wymaga ponownej konfiguracji; stare dane nie są migrowane automatycznie.
+
+## Wersja
+
+Aktualna wersja: **0.5.0-alpha.3** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
+Pełny changelog: [`RELEASE_NOTES_INTEGRATED.md`](RELEASE_NOTES_INTEGRATED.md).
+
+## Audyt i dokumentacja
+
+- Kanoniczny opis architektury: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+- Katalog zadań ze statycznego audytu (2026-12-30) z dowodami
+  `plik:wiersz`, naprawą i weryfikacją: [`tasks/00-README.md`](tasks/00-README.md).
+  Priorytety: P1 (funkcjonalne bugi) → P2 (spójność danych) → P3
+  (UX/tłumaczenia) → P4 (higiena/martwy kod).

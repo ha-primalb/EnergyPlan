@@ -23,12 +23,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         raise ConfigEntryNotReady(str(exc)) from exc
     coordinator = TGECoordinator(hass, _LOGGER, entry)
     await coordinator.async_start()
+    # Register the poller so prices keep refreshing on the update_interval
+    # (async_start only loads the Store and does the one-shot first refresh).
+    await coordinator.async_add_to_hass()
     catalogs["tge"] = coordinator
     pv = OpenMeteoPVCoordinator(hass, entry)
     await pv.async_refresh()
+    await pv.async_add_to_hass()
     catalogs["open_meteo_pv"] = pv
     rce = RCECoordinator(hass, _LOGGER, entry)
     await rce.async_start()
+    await rce.async_add_to_hass()
     catalogs["rce"] = rce
     journal = LiveJournal(hass, entry, rce, coordinator)
     await journal.async_start()
@@ -57,7 +62,14 @@ async def _options_updated(hass, entry):
 
 async def async_unload_entry(hass, entry):
     if await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        await hass.data[DOMAIN][entry.entry_id]["journal"].async_stop()
+        data = hass.data[DOMAIN][entry.entry_id]
+        # Shut down the pollers before the journal: TGE/RCE async_shutdown
+        # persists their Store cache and detaches the periodic poller, and
+        # the journal still holds listeners on the coordinators.
+        await data["tge"].async_shutdown()
+        await data["rce"].async_shutdown()
+        await data["open_meteo_pv"].async_shutdown()
+        await data["journal"].async_stop()
         hass.data[DOMAIN].pop(entry.entry_id, None)
         return True
     return False
