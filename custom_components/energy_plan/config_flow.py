@@ -62,8 +62,8 @@ def _number(value):
     return float(n)
 
 
-def _entity(fields, key, current, aliases=()):
-    previous = current.get(key) or next((current.get(k) for k in aliases if current.get(k)), None)
+def _entity(fields, key, current, aliases=(), default=None):
+    previous = current.get(key) or next((current.get(k) for k in aliases if current.get(k)), None) or default
     marker = vol.Optional(key, default=previous) if previous else vol.Optional(key)
     fields[marker] = selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
 
@@ -99,7 +99,10 @@ class _Wizard:
         _choice(fields, "settlement_model", MODELS, self._draft)
         _entity(fields, "grid_import_energy_sensor", self._draft, ("import_energy_entity", "grid_import_entity", "import_sensor", "import_entity"))
         _entity(fields, "grid_export_energy_sensor", self._draft, ("export_energy_entity", "grid_export_entity", "export_sensor", "export_entity"))
-        _entity(fields, "strategy_soc_entity", self._draft)
+        _entity(fields, "strategy_soc_entity", self._draft, default="sensor.inverter_battery")
+        _entity(fields, "strategy_pv_energy_entity", self._draft)
+        _entity(fields, "strategy_battery_charge_entity", self._draft)
+        _entity(fields, "strategy_battery_discharge_entity", self._draft)
         _entity(fields, "strategy_home_energy_entity", self._draft)
         _entity(fields, "strategy_pv_forecast_entity", self._draft)
         for key, default, maximum in (("strategy_battery_capacity_kwh", 15, 1000),

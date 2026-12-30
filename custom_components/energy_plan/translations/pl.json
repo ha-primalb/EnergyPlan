@@ -216,7 +216,10 @@
           "strategy_dhw_day_hours": "CWU: boost dzien [h]",
           "strategy_dhw_night_hours": "CWU: boost noc [h]",
           "strategy_heat_day_hours": "Ogrzewanie: boost dzien [h]",
-          "strategy_heat_night_hours": "Ogrzewanie: boost noc [h]"
+          "strategy_heat_night_hours": "Ogrzewanie: boost noc [h]",
+          "strategy_pv_energy_entity": "PV - calkowita produkcja (kWh)",
+          "strategy_battery_charge_entity": "Bateria IN - suma ladowania (kWh)",
+          "strategy_battery_discharge_entity": "Bateria OUT - suma rozladowania (kWh)"
         },
         "description": "Wybierz źródła, taryfy i parametry umowy. Opisy pod polami podają format i jednostkę.",
         "data_description": {
@@ -258,7 +261,10 @@
           "strategy_dhw_day_hours": "Liczba najtanszych godzin w przedziale 06:00-22:00.",
           "strategy_dhw_night_hours": "Liczba najtanszych godzin w przedziale 22:00-06:00.",
           "strategy_heat_day_hours": "Liczba najtanszych godzin w przedziale 06:00-22:00.",
-          "strategy_heat_night_hours": "Liczba najtanszych godzin w przedziale 22:00-06:00."
+          "strategy_heat_night_hours": "Liczba najtanszych godzin w przedziale 22:00-06:00.",
+          "strategy_pv_energy_entity": "Wybierz licznik sumaryczny energii kWh z Solarman lub innej integracji; nie Today ani moc W.",
+          "strategy_battery_charge_entity": "Wybierz licznik sumaryczny energii kWh z Solarman lub innej integracji; nie Today ani moc W.",
+          "strategy_battery_discharge_entity": "Wybierz licznik sumaryczny energii kWh z Solarman lub innej integracji; nie Today ani moc W."
         }
       }
     }

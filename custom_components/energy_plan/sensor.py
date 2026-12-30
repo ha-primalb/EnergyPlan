@@ -481,22 +481,38 @@ class HomeForecastSensor(BaseEnergySensor):
         from datetime import timedelta
         from homeassistant.util import dt as dt_util
         source = self.config.get('strategy_home_energy_entity')
-        if not source:
+        balance_sources = {
+            'import': self.config.get('grid_import_energy_sensor'),
+            'export': self.config.get('grid_export_energy_sensor'),
+            'pv': self.config.get('strategy_pv_energy_entity'),
+            'charge': self.config.get('strategy_battery_charge_entity'),
+            'discharge': self.config.get('strategy_battery_discharge_entity'),
+        }
+        if not source and not all(balance_sources.values()):
             self._attr_native_value = None
             self._attr_extra_state_attributes = {'status': 'not_configured', 'points': [],
-                'note': 'Select total household consumption energy sensor, not grid import'}
+                'missing_sources': [key for key, value in balance_sources.items() if not value]}
             self.async_write_ha_state()
             return
         now = dt_util.now().replace(minute=0, second=0, microsecond=0)
         target = [now + timedelta(hours=i) for i in range(48)]
         try:
-            history = await async_read_hourly_consumption(
-                self.hass, source, target[0] - timedelta(days=7), target[-1] - timedelta(days=7) + timedelta(hours=1))
+            begin = target[0] - timedelta(days=7)
+            finish = target[-1] - timedelta(days=7) + timedelta(hours=1)
+            if source:
+                history = await async_read_hourly_consumption(self.hass, source, begin, finish)
+            else:
+                from .energy_balance import calculate_hourly_home
+                series = {}
+                for key, entity_id in balance_sources.items():
+                    series[key] = await async_read_hourly_consumption(self.hass, entity_id, begin, finish)
+                history = calculate_hourly_home(series['import'], series['export'], series['pv'],
+                                                series['charge'], series['discharge'])
             forecast = shift_weekly_profile(history, target)
             points = [{'x': t.isoformat(), 'y': round(value, 4)} for t, value in sorted(forecast.items())]
             self._attr_native_value = round(sum(forecast.values()), 3) if points else None
             self._attr_extra_state_attributes = {'status': 'ok' if len(points) == len(target) else 'partial',
-                'source': source, 'points': points, 'coverage': f'{len(points)}/{len(target)}',
+                'source': source or balance_sources, 'points': points, 'coverage': f'{len(points)}/{len(target)}',
                 'note': 'Same weekday and hour from previous week; measured consumption, not grid import'}
         except (ValueError, TypeError, RuntimeError, ImportError, KeyError) as exc:
             self._attr_native_value = None
