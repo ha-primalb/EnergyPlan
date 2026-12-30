@@ -83,8 +83,9 @@ cards:
     content: >-
       {% set e = 'sensor.energyplan_strategy_schedule' %}
       {% set eco = state_attr(e, 'economic') or {} %}
-      {% set d = eco.decision or 'brak danych' %}
+      {% set d = eco.verdict or 'brak danych' %}
       **Werdykt na jutro:** {{ d }} — {{ (eco.reason or '') }}
+      **Ładowanie z sieci:** {{ eco.grid_charge or 'hold' }}
 
       **Ceny jutra:** średnia ważona {{ eco.purchase_weighted_gross or '—' }} PLN/kWh brutto,
       efektywna z limitem MAX {{ eco.effective_price_gross or '—' }} (limit brutto: {{ state_attr(e, 'max_cap_gross_pln_kwh') or 'nie ustawiony' }}).

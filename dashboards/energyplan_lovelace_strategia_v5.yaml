@@ -184,6 +184,11 @@ cards:
 
       **Akcja PV:** {{ state_attr(e, 'pv_recommendation') or 'hold' }}
 
+      {% set eco = state_attr(e, 'economic') or {} %}
+      {% if eco %}
+      **Werdykt ekonomiczny (jutro):** {{ eco.verdict or 'hold' }} — {{ (eco.reason or '') }}
+      {% endif %}
+
       **Status planera:** {{ state_attr(e, 'planner_status') or 'missing_data' }}
 
       **Brakujace dane:** {{ (state_attr(e, 'planner_missing') or []) | join(', ') or 'brak' }}
