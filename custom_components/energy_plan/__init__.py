@@ -7,6 +7,7 @@ from .const import DOMAIN
 from .tariffs.validator import load_catalog, TariffError
 from .billing.v05 import fee_breakdown
 from .tge_coordinator import TGECoordinator
+from .open_meteo_pv import OpenMeteoPVCoordinator
 from .live import LiveJournal
 from .rce_coordinator import RCECoordinator
 import logging
@@ -23,6 +24,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = TGECoordinator(hass, _LOGGER, entry)
     await coordinator.async_start()
     catalogs["tge"] = coordinator
+    pv = OpenMeteoPVCoordinator(hass, entry)
+    await pv.async_refresh()
+    catalogs["open_meteo_pv"] = pv
     rce = RCECoordinator(hass, _LOGGER, entry)
     await rce.async_start()
     catalogs["rce"] = rce

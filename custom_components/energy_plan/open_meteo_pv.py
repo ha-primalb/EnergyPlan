@@ -1,0 +1,60 @@
+"""Advisory hourly PV estimate using Open-Meteo shortwave radiation.
+
+This is a horizontal-irradiance approximation, not a panel-plane PV model.
+"""
+from datetime import timedelta
+from zoneinfo import ZoneInfo
+import logging
+import aiohttp
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
+
+_LOGGER = logging.getLogger(__name__)
+PL = ZoneInfo('Europe/Warsaw')
+
+
+def estimate_hourly(payload, kwp, performance_ratio=0.80):
+    hourly = payload.get('hourly') or {}
+    times, irradiance = hourly.get('time', []), hourly.get('shortwave_radiation', [])
+    if not times or len(times) != len(irradiance):
+        raise ValueError('Open-Meteo hourly radiation data incomplete')
+    from datetime import datetime
+    result = {}
+    for stamp, value in zip(times, irradiance):
+        hour = datetime.fromisoformat(stamp).replace(tzinfo=PL)
+        if value is None or float(value) < 0:
+            continue
+        result[hour.isoformat()] = round(float(kwp) * float(performance_ratio) * min(float(value), 1400) / 1000, 4)
+    return result
+
+
+class OpenMeteoPVCoordinator(DataUpdateCoordinator):
+    def __init__(self, hass, entry):
+        super().__init__(hass, _LOGGER, name='EnergyPlan Open-Meteo PV', update_interval=timedelta(hours=1))
+        self.entry = entry
+        self.last_success = None
+        self.last_error = None
+        self.cached = {}
+
+    async def _async_update_data(self):
+        config = {**self.entry.data, **self.entry.options}
+        kwp = float(config.get('strategy_pv_peak_kwp') or 0)
+        if kwp <= 0:
+            self.last_error = 'Configure PV peak power (kWp)'
+            return dict(self.cached)
+        params = {'latitude': self.hass.config.latitude, 'longitude': self.hass.config.longitude,
+                  'hourly': 'shortwave_radiation', 'forecast_days': 3,
+                  'timezone': 'Europe/Warsaw'}
+        try:
+            session = async_get_clientsession(self.hass)
+            async with session.get('https://api.open-meteo.com/v1/forecast', params=params,
+                                   timeout=aiohttp.ClientTimeout(total=20)) as response:
+                response.raise_for_status()
+                payload = await response.json()
+            self.cached = estimate_hourly(payload, kwp, float(config.get('strategy_pv_performance_ratio', 0.80)))
+            self.last_success = dt_util.utcnow().isoformat()
+            self.last_error = None
+        except (aiohttp.ClientError, TimeoutError, ValueError, TypeError, KeyError) as exc:
+            self.last_error = str(exc)[:250]
+        return dict(self.cached)

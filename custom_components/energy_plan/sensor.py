@@ -14,7 +14,7 @@ from .pv_forecast import parse_pv_forecast, parse_soc
 from .recorder_history import async_read_hourly_consumption, shift_weekly_profile
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry), TGEStatusSensor(entry), MarketChartSensor(entry), StrategySensor(entry, "status"), StrategySensor(entry, "pv"), StrategySensor(entry, "battery"), StrategySensor(entry, "heat"), StrategySensor(entry, "dhw"), HomeForecastSensor(entry), StrategyScheduleSensor(entry)]
+    entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry), TGEStatusSensor(entry), MarketChartSensor(entry), StrategySensor(entry, "status"), StrategySensor(entry, "pv"), StrategySensor(entry, "battery"), StrategySensor(entry, "heat"), StrategySensor(entry, "dhw"), HomeForecastSensor(entry), OpenMeteoPVSensor(entry, "today"), OpenMeteoPVSensor(entry, "tomorrow"), OpenMeteoPVSensor(entry, "next_24h"), OpenMeteoPVSensor(entry, "status"), StrategyScheduleSensor(entry)]
     async_add_entities(entities)
 
 class BaseEnergySensor(SensorEntity):
@@ -345,9 +345,6 @@ class TGEStatusSensor(BaseEnergySensor):
         self._attr_native_value = 'ok' if tge.cache.get(today) else 'unavailable'
         self._attr_extra_state_attributes = {'last_error': tge.last_error,
             'cached_days': sorted(tge.cache), 'sources': tge.sources,
-            'last_success': tge.last_success,
-            'today_hours': len(tge.cache.get(today, {})),
-            'missing_days': [(dt_util.now().astimezone(ZoneInfo('Europe/Warsaw')).date() + timedelta(days=d)).isoformat() for d in (-1, 0, 1) if not tge.cache.get((dt_util.now().astimezone(ZoneInfo('Europe/Warsaw')).date() + timedelta(days=d)).isoformat())],
             'note': 'Only validated Fixing I; missing values are never replaced by zero'}
         self.async_write_ha_state()
 
@@ -637,4 +634,46 @@ class StrategyScheduleSensor(BaseEnergySensor):
             'reason': 'Advisory boost schedule; temperature, PV forecast, SOC and device safety not validated',
             'coverage': f'{len(prices)}/48',
             'note': 'Only published prices are used; no zero price substitutions. Incomplete future day is not filled.'}
+        self.async_write_ha_state()
+
+
+class OpenMeteoPVSensor(BaseEnergySensor):
+    """Read-only advisory PV estimates; no automation authority."""
+    def __init__(self, entry, kind):
+        super().__init__(entry, f'pv_forecast_{kind}')
+        self.kind = kind
+        self._attr_name = f'EnergyPlan PV forecast {kind}'
+        if kind != 'status':
+            self._attr_native_unit_of_measurement = 'kWh'
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        pv = self.hass.data[DOMAIN][self.entry.entry_id]['open_meteo_pv']
+        self.async_on_remove(pv.async_add_listener(self._refresh))
+        self._refresh()
+
+    @callback
+    def _refresh(self):
+        from datetime import timedelta
+        pv = self.hass.data[DOMAIN][self.entry.entry_id]['open_meteo_pv']
+        now = dt_util.now().astimezone(ZoneInfo('Europe/Warsaw'))
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        if self.kind == 'status':
+            self._attr_native_value = 'ok' if pv.last_success and not pv.last_error else ('stale' if pv.cached else 'unavailable')
+            self._attr_extra_state_attributes = {'last_success': pv.last_success, 'last_error': pv.last_error,
+                                                  'method': 'Open-Meteo shortwave horizontal radiation estimate'}
+        else:
+            if self.kind == 'today':
+                a, b = start, start + timedelta(days=1)
+            elif self.kind == 'tomorrow':
+                a, b = start + timedelta(days=1), start + timedelta(days=2)
+            else:
+                a, b = now, now + timedelta(hours=24)
+            from datetime import datetime
+            points = [{'x': stamp, 'y': value} for stamp, value in pv.cached.items()
+                      if a <= datetime.fromisoformat(stamp) < b]
+            self._attr_native_value = round(sum(p['y'] for p in points), 3) if points else None
+            self._attr_extra_state_attributes = {'hourly': points, 'source': 'open-meteo', 'estimated': True,
+                                                 'last_success': pv.last_success, 'last_error': pv.last_error,
+                                                 'method': 'shortwave radiation x kWp x performance ratio'}
         self.async_write_ha_state()
