@@ -208,7 +208,15 @@
           "sales": "Sales",
           "sales_provider": "Sprzedawca energii",
           "settlement_model": "Model rozliczenia prosumenta",
-          "tariffs": "Tariffs"
+          "tariffs": "Tariffs",
+          "strategy_soc_entity": "SOC magazynu",
+          "strategy_home_energy_entity": "Energia zuzyta przez dom",
+          "strategy_pv_forecast_entity": "Prognoza PV",
+          "strategy_battery_capacity_kwh": "Pojemnosc magazynu [kWh]",
+          "strategy_dhw_day_hours": "CWU: boost dzien [h]",
+          "strategy_dhw_night_hours": "CWU: boost noc [h]",
+          "strategy_heat_day_hours": "Ogrzewanie: boost dzien [h]",
+          "strategy_heat_night_hours": "Ogrzewanie: boost noc [h]"
         },
         "description": "Wybierz źródła, taryfy i parametry umowy. Opisy pod polami podają format i jednostkę.",
         "data_description": {
@@ -242,7 +250,15 @@
           "sales_tariff": "Wybierz produkt sprzedawcy odpowiadający Twojej rzeczywistej umowie.",
           "settlement_model": "Wybierz brak PV, net-metering lub net-billing godzinowy/15-minutowy zgodnie z umową.",
           "tariffs": "Ustaw wartość zgodną z umową lub danymi Home Assistant; nie wpisuj wartości przykładowych jako rzeczywistych.",
-          "vat_percent": "Stawka VAT do obliczeń brutto, np. 23."
+          "vat_percent": "Stawka VAT do obliczeń brutto, np. 23.",
+          "strategy_soc_entity": "Wybierz sensor poziomu naladowania magazynu w procentach.",
+          "strategy_home_energy_entity": "Wybierz licznik narastajacy CALKOWITEGO zuzycia domu (kWh), z dlugoterminowymi statystykami Recorder. Nie wybieraj samego importu.",
+          "strategy_pv_forecast_entity": "Sensor prognozy PV z Rany2 lub Open-Meteo. Na tym etapie pole jest przygotowane, ale nie steruje jeszcze planem.",
+          "strategy_battery_capacity_kwh": "Pojemnosc uzytkowa magazynu w kWh; przykladowo 15.",
+          "strategy_dhw_day_hours": "Liczba najtanszych godzin w przedziale 06:00-22:00.",
+          "strategy_dhw_night_hours": "Liczba najtanszych godzin w przedziale 22:00-06:00.",
+          "strategy_heat_day_hours": "Liczba najtanszych godzin w przedziale 06:00-22:00.",
+          "strategy_heat_night_hours": "Liczba najtanszych godzin w przedziale 22:00-06:00."
         }
       }
     }

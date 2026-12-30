@@ -1,0 +1,173 @@
+type: vertical-stack
+cards:
+  - type: markdown
+    content: |
+      # EnergyPlan | Ceny, rozliczenia i strategia
+      **Widok diagnostyczny.** Wykres zakupu przedstawia dostępne zmienne składniki brutto, nie wszystkie opłaty stałe z faktury. Eksport to wartość RCE z dodatkiem z konfiguracji. Sygnały `hold` nie są poleceniem sterowania.
+  - type: entities
+    title: Ceny bieżące
+    entities:
+      - entity: sensor.energyplan_price_total
+        name: Zakup łącznie brutto (sensor)
+      - entity: sensor.energyplan_price_sales
+        name: Sprzedaż brutto
+      - entity: sensor.energyplan_price_distribution
+        name: Dystrybucja brutto
+      - entity: sensor.energyplan_tge_fixing_i_today
+        name: TGE dziś
+      - entity: sensor.energyplan_tge_fixing_i_tomorrow
+        name: TGE jutro
+      - entity: sensor.energyplan_pse_rce_current
+        name: RCE aktualnie
+      - entity: sensor.energyplan_pse_rce_tomorrow_average
+        name: RCE średnia jutro
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Zakup brutto i wartość eksportu [PLN/kWh]
+    graph_span: 3d
+    span:
+      start: day
+      offset: '-1d'
+    now:
+      show: true
+      label: Teraz
+    yaxis:
+      - decimals: 3
+    series:
+      - entity: sensor.energyplan_market_chart_data
+        name: Zakup brutto (zmienny)
+        type: line
+        stroke_width: 3
+        data_generator: |
+          return (entity.attributes.purchase_total_gross_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
+      - entity: sensor.energyplan_market_chart_data
+        name: Eksport RCE + dodatek
+        type: line
+        stroke_width: 2
+        data_generator: |
+          return (entity.attributes.export_value_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: TGE Fixing I i PSE RCE [PLN/kWh]
+    graph_span: 3d
+    span:
+      start: day
+      offset: '-1d'
+    now:
+      show: true
+    series:
+      - entity: sensor.energyplan_market_chart_data
+        name: TGE Fixing I
+        type: line
+        data_generator: |
+          return (entity.attributes.tge_fixing_i_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
+      - entity: sensor.energyplan_market_chart_data
+        name: PSE RCE
+        type: line
+        data_generator: |
+          return (entity.attributes.pse_rce_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: TGE z sensora historycznego [PLN/MWh]
+    graph_span: 3d
+    span:
+      start: day
+      offset: '-1d'
+    now:
+      show: true
+    series:
+      - entity: sensor.energyplan_tge_three_days
+        name: TGE 3 dni
+        type: column
+        data_generator: |
+          return (entity.attributes.points || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
+  - type: entities
+    title: Strategia - obserwacja
+    entities:
+      - sensor.energyplan_strategy_status
+      - sensor.energyplan_strategy_pv
+      - sensor.energyplan_strategy_battery
+      - sensor.energyplan_strategy_heat
+      - sensor.energyplan_strategy_dhw
+  - type: entities
+    title: Jakość danych i pokrycie
+    entities:
+      - sensor.energyplan_market_chart_data
+      - sensor.energyplan_tge_source_status
+      - sensor.energyplan_tge_three_days
+      - sensor.energyplan_source_import_entity
+      - sensor.energyplan_source_export_entity
+      - sensor.energyplan_settlement_status
+  - type: entities
+    title: Rozliczenia i faktura
+    entities:
+      - sensor.energyplan_settlement_import
+      - sensor.energyplan_settlement_export
+      - sensor.energyplan_settlement_credit
+      - sensor.energyplan_invoice_preview
+      - sensor.energyplan_invoice_main
+      - sensor.energyplan_invoice_comparison
+  - type: markdown
+    content: |
+      **Diagnostyka:** jeśli faktura jest `unknown`, sprawdź sensory importu i eksportu. Jeśli wykres zakupu jest pusty, sprawdź `purchase_coverage` w atrybutach `sensor.energyplan_market_chart_data`.
+
+      **Automatyzacje:** nie steruj urządzeniami na podstawie samych stanów `hold`/`heat`. Najpierw sprawdź atrybut `automation_allowed` i kompletność danych.
+
+  - type: entities
+    title: Strategia - plan i taryfy
+    entities:
+      - entity: sensor.energyplan_strategy_schedule
+        name: Harmonogram boost (doradczy)
+      - entity: sensor.energyplan_forecast_home_consumption
+        name: Prognoza zuzycia 48h (kWh)
+  - type: markdown
+    title: Komentarz strategii i podstawa taryfowa
+    content: >-
+      {% set a = state_attr('sensor.energyplan_strategy_schedule','sales_tariff_name') %}
+      {% set b = state_attr('sensor.energyplan_strategy_schedule','distribution_tariff_name') %}
+      **Sprzedaz:** {{ a or 'nie skonfigurowano' }}
+
+      **Dystrybucja:** {{ b or 'nie skonfigurowano' }}
+
+      **Model ceny:** {{ state_attr('sensor.energyplan_strategy_schedule','pricing_basis') or 'brak danych' }}
+
+      **Pokrycie cen:** {{ state_attr('sensor.energyplan_strategy_schedule','coverage') or '0/48' }}.
+      **Prognoza domu:** {{ state_attr('sensor.energyplan_forecast_home_consumption','coverage') or 'brak' }}.
+
+      **Komentarz:** {{ state_attr('sensor.energyplan_strategy_schedule','reason') or 'Czekamy na dane.' }}
+
+      **CWU boost:** {{ (state_attr('sensor.energyplan_strategy_schedule','dhw_hours') or []) | join(', ') or 'brak godzin' }}
+
+      **Pompa boost:** {{ (state_attr('sensor.energyplan_strategy_schedule','heat_hours') or []) | join(', ') or 'brak godzin' }}
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Strategia - najtansze godziny CWU i pompy (0/1)
+    graph_span: 2d
+    now:
+      show: true
+    series:
+      - entity: sensor.energyplan_strategy_schedule
+        name: CWU boost
+        type: column
+        data_generator: |
+          return (entity.attributes.schedule || []).map(p => [new Date(p.x).getTime(), p.dhw]);
+      - entity: sensor.energyplan_strategy_schedule
+        name: Ogrzewanie boost
+        type: line
+        data_generator: |
+          return (entity.attributes.schedule || []).map(p => [new Date(p.x).getTime(), p.heat]);
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Prognoza zuzycia domu - poprzedni tydzien [kWh/h]
+    graph_span: 2d
+    series:
+      - entity: sensor.energyplan_forecast_home_consumption
+        name: Dom
+        type: column
+        data_generator: |
+          return (entity.attributes.points || []).map(p => [new Date(p.x).getTime(), Number(p.y)]);

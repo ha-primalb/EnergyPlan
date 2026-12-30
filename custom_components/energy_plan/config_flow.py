@@ -99,6 +99,17 @@ class _Wizard:
         _choice(fields, "settlement_model", MODELS, self._draft)
         _entity(fields, "grid_import_energy_sensor", self._draft, ("import_energy_entity", "grid_import_entity", "import_sensor", "import_entity"))
         _entity(fields, "grid_export_energy_sensor", self._draft, ("export_energy_entity", "grid_export_entity", "export_sensor", "export_entity"))
+        _entity(fields, "strategy_soc_entity", self._draft)
+        _entity(fields, "strategy_home_energy_entity", self._draft)
+        _entity(fields, "strategy_pv_forecast_entity", self._draft)
+        for key, default, maximum in (("strategy_battery_capacity_kwh", 15, 1000),
+                                      ("strategy_dhw_day_hours", 1, 16),
+                                      ("strategy_dhw_night_hours", 1, 8),
+                                      ("strategy_heat_day_hours", 2, 16),
+                                      ("strategy_heat_night_hours", 2, 8)):
+            fields[vol.Optional(key, default=self._draft.get(key, default))] = vol.All(
+                vol.Coerce(float if key.endswith('kwh') else int), vol.Range(min=0, max=maximum))
+
         for key, default in (("dynamic_markup_net_per_kwh", 0), ("dynamic_sales_monthly_net", 0),
                              ("dynamic_max_weighted_cap_net_per_kwh", 0),
                              ("sales_fixed_monthly_net", 0), ("distribution_fixed_monthly_net", 0),

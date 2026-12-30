@@ -9,17 +9,23 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.util import dt as dt_util
 from .const import *
 from .tariffs.validator import zone_at
+from .strategy import decide, select_boost_hours
+from .recorder_history import async_read_hourly_consumption, shift_weekly_profile
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry), TGEStatusSensor(entry), MarketChartSensor(entry), StrategySensor(entry, "status"), StrategySensor(entry, "pv"), StrategySensor(entry, "battery"), StrategySensor(entry, "heat"), StrategySensor(entry, "dhw")]
+    entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry), TGEStatusSensor(entry), MarketChartSensor(entry), StrategySensor(entry, "status"), StrategySensor(entry, "pv"), StrategySensor(entry, "battery"), StrategySensor(entry, "heat"), StrategySensor(entry, "dhw"), HomeForecastSensor(entry), StrategyScheduleSensor(entry)]
     async_add_entities(entities)
 
 class BaseEnergySensor(SensorEntity):
     _attr_should_poll = False
-    _attr_has_entity_name = True
+    _attr_has_entity_name = False
     def __init__(self, entry, suffix):
         self.entry = entry
         self._attr_unique_id = f"{entry.entry_id}_{suffix}"
+        # Explicit object id is independent of the selected HA area/device name.
+        # HA may still append _2 if the requested id is already registered.
+        self._attr_suggested_object_id = f"energyplan_{suffix}"
+        self.entity_id = f"sensor.energyplan_{suffix}"
         self._attr_device_info = {"identifiers": {(DOMAIN, entry.entry_id)}, "name": "EnergyPlan", "manufacturer": "Community"}
     @property
     def config(self):
@@ -48,27 +54,16 @@ class PriceSensor(BaseEnergySensor):
         zones = {}
         for kind, key in (("sales", CONF_SALES), ("distribution", CONF_DISTRIBUTION)):
             catalog = catalogs[kind]
-            tariff = catalog.get(config.get(key))
+            tariff = catalog.get(config.get(key)) or next(iter(catalog.values()), None)
             if tariff is None:
                 self._attr_native_value = None
-                self._attr_extra_state_attributes = {"reason": f"missing_{kind}_tariff"}
                 return
             zone = zone_at(tariff, when)
             if zone is None:
                 self._attr_native_value = None
-                self._attr_extra_state_attributes = {"reason": f"invalid_{kind}_zone_or_date"}
                 return
             zones[kind] = zone
-            if kind == "sales" and tariff.get("pricing_model") == "dynamic_fixing_i":
-                cache = catalogs["tge"].cache.get(when.date().isoformat(), {})
-                fixing = cache.get(str(when.hour + 1), cache.get(when.hour + 1))
-                if fixing is None:
-                    self._attr_native_value = None
-                    self._attr_extra_state_attributes = {"reason": "missing_current_tge_fixing_i"}
-                    return
-                values.append(Decimal(str(fixing)) / Decimal("1000") + Decimal(str(config.get("dynamic_markup_net_per_kwh", 0))))
-            else:
-                values.append(Decimal(str(tariff["zones"][zone])))
+            values.append(Decimal(str(tariff["zones"][zone])))
         vat = Decimal(str(config.get(CONF_VAT, DEFAULT_VAT)))
         factor = 1 + vat / 100
         price = {"sales": values[0], "distribution": values[1], "total": sum(values)}[self.kind]
@@ -83,7 +78,7 @@ class SourceSensor(BaseEnergySensor):
         self._attr_name = "Import source status" if key == CONF_IMPORT else "Export source status"
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
-        self.async_on_remove(async_track_state_change_event(self.hass, [(self.config.get(self.key) or self.config.get("grid_import_energy_sensor" if self.key == CONF_IMPORT else "grid_export_energy_sensor"))], self._changed)) if (self.config.get(self.key) or self.config.get("grid_import_energy_sensor" if self.key == CONF_IMPORT else "grid_export_energy_sensor")) else None
+        self.async_on_remove(async_track_state_change_event(self.hass, [self.config[self.key]], self._changed)) if self.config.get(self.key) else None
         self.async_on_remove(async_track_time_change(self.hass, self._tick, minute=0, second=0))
         self._refresh()
     @callback
@@ -95,7 +90,7 @@ class SourceSensor(BaseEnergySensor):
         self._refresh()
         self.async_write_ha_state()
     def _refresh(self):
-        entity = self.config.get(self.key) or self.config.get("grid_import_energy_sensor" if self.key == CONF_IMPORT else "grid_export_energy_sensor")
+        entity = self.config.get(self.key)
         state = self.hass.states.get(entity) if entity else None
         if not entity:
             status = "not_configured"
@@ -259,7 +254,7 @@ class MonthlyInvoiceSensor(BaseEnergySensor):
     def __init__(self, entry, variant):
         super().__init__(entry, f"invoice_{variant}")
         self.variant = variant
-        self._attr_name = f"EnergyPlan invoice {variant}"
+        self._attr_name = f"Invoice {variant}"
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
         data = self.hass.data[DOMAIN][self.entry.entry_id]
@@ -394,25 +389,27 @@ class MarketChartSensor(BaseEnergySensor):
             except (TypeError, ValueError, OverflowError):
                 continue
         config = self.config
-        sale_tariff = data['sales'].get(config.get(CONF_SALES))
-        dist_tariff = data['distribution'].get(config.get(CONF_DISTRIBUTION))
+        sales = data['sales'].get(config.get(CONF_SALES))
+        dist = data['distribution'].get(config.get(CONF_DISTRIBUTION))
         total = []
-        if sale_tariff and dist_tariff:
-            for item in purchase:
-                instant = datetime.fromisoformat(item['x'])
-                sz, dz = zone_at(sale_tariff, instant), zone_at(dist_tariff, instant)
-                if sz is None or dz is None:
-                    continue
-                if sale_tariff.get('pricing_model') == 'dynamic_fixing_i':
-                    sales_net = item['y'] + float(config.get('dynamic_markup_net_per_kwh', 0))
-                elif sale_tariff.get('pricing_model', 'fixed') == 'fixed':
-                    sales_net = float(sale_tariff['zones'][sz])
-                else:
-                    continue
-                distribution_net = float(dist_tariff['zones'][dz])
-                extra = float(config.get('additional_variable_fees_net_per_kwh', 0))
-                vat = 1 + float(config.get('vat_percent', 23)) / 100
-                total.append({'x': item['x'], 'y': round((sales_net + distribution_net + extra) * vat, 6)})
+        for item in purchase:
+            when = datetime.fromisoformat(item['x'])
+            if not sales or not dist:
+                continue
+            sz, dz = zone_at(sales, when), zone_at(dist, when)
+            if sz is None or dz is None:
+                continue
+            model = sales.get('pricing_model', 'fixed')
+            if model == 'dynamic_fixing_i':
+                sale = item['y'] + float(config.get('dynamic_markup_net_per_kwh', 0))
+            elif model == 'fixed':
+                sale = float(sales['zones'][sz])
+            else:
+                continue
+            delivery = float(dist['zones'][dz])
+            extra = float(config.get('additional_variable_fees_net_per_kwh', 0))
+            vat = 1 + float(config.get('vat_percent', 23)) / 100
+            total.append({'x': item['x'], 'y': round((sale + delivery + extra) * vat, 6)})
         uplift = float(config.get('export_uplift_net_per_kwh', 0))
         export_value = [{'x': item['x'], 'y': round(item['y'] + uplift, 6)} for item in export]
         export.sort(key=lambda item: item["x"])
@@ -420,6 +417,7 @@ class MarketChartSensor(BaseEnergySensor):
         self._attr_extra_state_attributes = {
             "purchase_total_gross_pln_kwh": total,
             "export_value_pln_kwh": export_value,
+            "purchase_coverage": f"{len(total)}/{len(purchase)}",
             "tge_fixing_i_pln_kwh": purchase,
             "pse_rce_pln_kwh": export,
             "status": "ok" if purchase and export else "partial",
@@ -428,20 +426,149 @@ class MarketChartSensor(BaseEnergySensor):
         self.async_write_ha_state()
 
 class StrategySensor(BaseEnergySensor):
+    """Read-only state suitable for guarded HA automations."""
     _attr_icon = "mdi:robot-outline"
     def __init__(self, entry, kind):
         super().__init__(entry, f"strategy_{kind}")
         self.kind = kind
         self._attr_name = f"Strategy {kind}"
+
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
         data = self.hass.data[DOMAIN][self.entry.entry_id]
         self.async_on_remove(data['tge'].async_add_listener(self._refresh))
         self.async_on_remove(data['rce'].async_add_listener(self._refresh))
+        self.async_on_remove(async_track_time_change(self.hass, self._tick, minute=0, second=0))
         self._refresh()
+
+    @callback
+    def _tick(self, now):
+        self._refresh()
+
     @callback
     def _refresh(self):
-        self._attr_native_value = 'missing_prices' if self.kind == 'status' else 'hold'
-        self._attr_extra_state_attributes = {'automation_allowed': False, 'advisory_only': True,
-            'reason': 'SOC, PV forecast and device limits not configured'}
+        # Conservative until operational inputs are explicitly configured.
+        result = decide(None, None, float(self.config.get('battery_degradation_pln_kwh', 0.15)),
+                        float(self.config.get('battery_roundtrip_efficiency', 0.90)))
+        self._attr_native_value = result[self.kind]
+        self._attr_extra_state_attributes = {**result, 'advisory_only': True,
+            'automation_allowed': False, 'reason': 'SOC, forecast, load and equipment constraints not configured'}
+        self.async_write_ha_state()
+
+
+class HomeForecastSensor(BaseEnergySensor):
+    """Hourly household demand from matching hours seven days earlier."""
+    _attr_name = "EnergyPlan forecast home consumption"
+    _attr_icon = "mdi:home-lightning-bolt-outline"
+    _attr_native_unit_of_measurement = "kWh"
+
+    def __init__(self, entry):
+        super().__init__(entry, "forecast_home_consumption")
+        self._attr_native_value = None
+        self._attr_extra_state_attributes = {"status": "not_configured", "points": []}
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(async_track_time_change(self.hass, self._tick, hour=0, minute=5, second=0))
+        self.hass.async_create_task(self._update())
+
+    @callback
+    def _tick(self, now):
+        self.hass.async_create_task(self._update())
+
+    async def _update(self):
+        from datetime import timedelta
+        from homeassistant.util import dt as dt_util
+        source = self.config.get('strategy_home_energy_entity')
+        if not source:
+            self._attr_native_value = None
+            self._attr_extra_state_attributes = {'status': 'not_configured', 'points': [],
+                'note': 'Select total household consumption energy sensor, not grid import'}
+            self.async_write_ha_state()
+            return
+        now = dt_util.now().replace(minute=0, second=0, microsecond=0)
+        target = [now + timedelta(hours=i) for i in range(48)]
+        try:
+            history = await async_read_hourly_consumption(
+                self.hass, source, target[0] - timedelta(days=7), target[-1] - timedelta(days=7) + timedelta(hours=1))
+            forecast = shift_weekly_profile(history, target)
+            points = [{'x': t.isoformat(), 'y': round(value, 4)} for t, value in sorted(forecast.items())]
+            self._attr_native_value = round(sum(forecast.values()), 3) if points else None
+            self._attr_extra_state_attributes = {'status': 'ok' if len(points) == len(target) else 'partial',
+                'source': source, 'points': points, 'coverage': f'{len(points)}/{len(target)}',
+                'note': 'Same weekday and hour from previous week; measured consumption, not grid import'}
+        except (ValueError, TypeError, RuntimeError, ImportError, KeyError) as exc:
+            self._attr_native_value = None
+            self._attr_extra_state_attributes = {'status': 'error', 'points': [], 'reason': str(exc), 'source': source}
+        self.async_write_ha_state()
+
+
+class StrategyScheduleSensor(BaseEnergySensor):
+    """Economical boost windows; advisory only until PV/SOC pipeline is validated."""
+    _attr_name = "EnergyPlan strategy schedule"
+    _attr_icon = 'mdi:calendar-clock'
+
+    def __init__(self, entry):
+        super().__init__(entry, 'strategy_schedule')
+        self._attr_native_value = 'waiting_for_prices'
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        data = self.hass.data[DOMAIN][self.entry.entry_id]
+        self.async_on_remove(data['tge'].async_add_listener(self._refresh))
+        self.async_on_remove(async_track_time_change(self.hass, self._tick, minute=0, second=0))
+        self._refresh()
+
+    @callback
+    def _tick(self, now):
+        self._refresh()
+
+    @callback
+    def _refresh(self):
+        from datetime import timedelta
+        from .tariffs.validator import zone_at
+        config = self.config
+        data = self.hass.data[DOMAIN][self.entry.entry_id]
+        sales = data['sales'].get(config.get('sales_tariff'))
+        dist = data['distribution'].get(config.get('distribution_tariff'))
+        now = dt_util.now().replace(minute=0, second=0, microsecond=0)
+        prices = {}
+        for i in range(48):
+            t = now + timedelta(hours=i)
+            if not sales or not dist:
+                continue
+            zone_s, zone_d = zone_at(sales, t), zone_at(dist, t)
+            if zone_s is None or zone_d is None:
+                continue
+            raw = data['tge'].cache.get(t.date().isoformat(), {}).get(str(t.hour + 1))
+            if sales.get('pricing_model') == 'dynamic_fixing_i':
+                if raw is None: continue
+                sale = float(raw) / 1000 + float(config.get('dynamic_markup_net_per_kwh', 0))
+            elif sales.get('pricing_model', 'fixed') == 'fixed':
+                sale = float(sales['zones'][zone_s])
+            else: continue
+            price = (sale + float(dist['zones'][zone_d]) + float(config.get('additional_variable_fees_net_per_kwh', 0))) * (1 + float(config.get('vat_percent', 23)) / 100)
+            prices[t] = round(price, 5)
+        def chosen(day, night):
+            # Choose separately for each local calendar day.
+            selected = set()
+            for d in {t.date() for t in prices}:
+                day_prices = {t:p for t,p in prices.items() if t.date() == d}
+                selected.update(select_boost_hours(day_prices, day_count=day, night_count=night))
+            return selected
+        dhw = chosen(int(config.get('strategy_dhw_day_hours', 1)), int(config.get('strategy_dhw_night_hours', 1)))
+        heat = chosen(int(config.get('strategy_heat_day_hours', 2)), int(config.get('strategy_heat_night_hours', 2)))
+        schedule = [{'x': t.isoformat(), 'price': p, 'dhw': int(t in dhw), 'heat': int(t in heat)} for t,p in sorted(prices.items())]
+        self._attr_native_value = 'advisory' if prices else 'waiting_for_prices'
+        self._attr_extra_state_attributes = {
+            'sales_tariff': config.get('sales_tariff'), 'distribution_tariff': config.get('distribution_tariff'),
+            'sales_tariff_name': sales.get('name') if sales else None,
+            'distribution_tariff_name': dist.get('name') if dist else None,
+            'pricing_basis': 'TGE Fixing I + sales markup + selected distribution tariff + variable fees + VAT' if sales and sales.get('pricing_model') == 'dynamic_fixing_i' else 'Configured fixed sales + selected distribution tariff + VAT',
+            'schedule': schedule, 'dhw_hours': [t.isoformat() for t in sorted(dhw)],
+            'heat_hours': [t.isoformat() for t in sorted(heat)],
+            'automation_allowed': False,
+            'reason': 'Advisory boost schedule; temperature, PV forecast, SOC and device safety not validated',
+            'coverage': f'{len(prices)}/48',
+            'note': 'Only published prices are used; no zero price substitutions. Incomplete future day is not filled.'}
         self.async_write_ha_state()
