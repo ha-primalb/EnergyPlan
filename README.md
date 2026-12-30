@@ -4,7 +4,7 @@ Custom integration for Home Assistant. Separate sales and distribution tariff ca
 
 ## Wersja
 
-Aktualna wersja: **0.5.0-alpha.4** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
+Aktualna wersja: **0.5.0-alpha.5** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
 Pełny changelog: [`RELEASE_NOTES_INTEGRATED.md`](RELEASE_NOTES_INTEGRATED.md).
 
 Custom integration for Home Assistant. Separate sales and distribution tariff catalogs, strict JSON validation, current **illustrative** gross variable prices, and basic HA sensor availability checks.
@@ -133,6 +133,10 @@ See [RELEASE_v0.4.md](RELEASE_v0.4.md). Adds a provisional live invoice preview 
 
 See [RELEASE_v0.5.md](RELEASE_v0.5.md). Adds versioned fee components to live invoice preview, plus a separately tested FIFO deposit ledger and invoice-line reconciliation core. **Full TAURON invoice parity is not yet achieved.**
 
+## v0.5.0-alpha.5: tomorrow economics and balance-based forecast
+
+Adds a fail-closed **economic decision for tomorrow** — charge from the grid vs sell the PV surplus. New pure, HA-independent helpers in [`strategy.py`](custom_components/energy_plan/strategy.py): `effective_capped_price()` (MAX monthly cap as a consumption-weighted effective price) and `economic_decision()` (compares grid-charge cost `price/η + degradation` against the peak discharge value and the RCE export value). The strategy schedule sensor now exposes tomorrow's prices, average RCE export value, the MAX cap, and the full verdict in the `economic` attribute, and listens to the RCE coordinator. The strategy sensor mirrors the schedule sensor's single source of truth instead of a divergent stub, and the household-demand forecast is computed from the 5-counter energy balance with a single-statistic fallback. Recorder reads now also accept the underlying entity (auto-statistic `.total/.energy/.sum`) and call `statistics_during_period` with the stable positional signature. Companion dashboard: [`dashboards/energyplan_lovelace_strategia_v6.yaml`](dashboards/energyplan_lovelace_strategia_v6.yaml). Verdicts remain **advisory only** — no device control.
+
 ## Przykładowy dashboard Lovelace
 
 Plik [`dashboards/energy_plan_example.yaml`](dashboards/energy_plan_example.yaml) pokazuje ceny TGE (historia wczoraj/dziś i opublikowane jutro), źródła danych, pola na plan 72 h i wykonanie strategii. Wymaga karty **ApexCharts Card** z HACS. Szczegóły: [`dashboards/README.md`](dashboards/README.md). Moduł planowania i jego KPI są **placeholderami**, a nie działającym optymalizatorem w v0.5.
@@ -143,7 +147,7 @@ Zobacz [RENAME_NOTES.md](RENAME_NOTES.md). Zmiana domeny HA wymaga ponownej konf
 
 ## Wersja
 
-Aktualna wersja: **0.5.0-alpha.4** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
+Aktualna wersja: **0.5.0-alpha.5** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
 Pełny changelog: [`RELEASE_NOTES_INTEGRATED.md`](RELEASE_NOTES_INTEGRATED.md).
 
 ## Audyt i dokumentacja

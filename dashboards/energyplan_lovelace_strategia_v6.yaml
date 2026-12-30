@@ -1,0 +1,166 @@
+type: vertical-stack
+cards:
+  - type: markdown
+    content: |
+      # EnergyPlan | Dziś i jutro — ceny, prognozy i decyzja ekonomiczna
+      **Widok doradczy.** Prognoza zużycia = godzina z tego samego dnia tygodnia tydzień wcześniej (z bilansu liczników lub statystyki). Wykresy pokazują dostępne dane; `hold` nie jest poleceniem sterowania.
+  - type: entities
+    title: Dziś — ceny bieżące
+    entities:
+      - entity: sensor.energyplan_price_total
+        name: Zakup łącznie brutto (sensor)
+      - entity: sensor.energyplan_price_sales
+        name: Sprzedaż brutto
+      - entity: sensor.energyplan_price_distribution
+        name: Dystrybucja brutto
+      - entity: sensor.energyplan_tge_fixing_i_today
+        name: TGE dziś
+      - entity: sensor.energyplan_pse_rce_current
+        name: RCE aktualnie
+      - entity: sensor.energyplan_pv_forecast_today
+        name: PV prognoza dziś (kWh)
+      - entity: sensor.energyplan_pv_forecast_next_24h
+        name: PV prognoza 24h (kWh)
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Dziś — zużycie domu (prognoza vs tło) [kWh/h]
+    graph_span: 1d
+    span:
+      start: day
+    now:
+      show: true
+      label: Teraz
+    series:
+      - entity: sensor.energyplan_forecast_home_consumption
+        name: Prognoza zużycia (godzina z tydzień wcześniej)
+        type: column
+        data_generator: |
+          return (entity.attributes.points || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Dziś + jutro — cena zakupu brutto i prognoza PV [PLN/kWh, kWh/h]
+    graph_span: 2d
+    span:
+      start: day
+    now:
+      show: true
+      label: Teraz
+    yaxis:
+      - decimals: 3
+        include_in_legend: false
+    series:
+      - entity: sensor.energyplan_strategy_schedule
+        name: Cena zakupu brutto (TGE + markup + dystrybucja + VAT)
+        type: line
+        stroke_width: 3
+        data_generator: |
+          return (entity.attributes.schedule || []).map(p => [new Date(p.x).getTime(), Number(p.price)]).filter(p => Number.isFinite(p[1]));
+      - entity: sensor.energyplan_pv_forecast_tomorrow
+        name: PV prognoza (kWh/h, prawe)
+        type: column
+        data_generator: |
+          return (entity.attributes.hourly || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Jutro — cena vs nadwyżka PV po zużyciu domu
+    graph_span: 1d
+    span:
+      start: tomorrow
+    now:
+      show: false
+    series:
+      - entity: sensor.energyplan_strategy_schedule
+        name: Nadwyżka PV (kWh/h)
+        type: column
+        data_generator: |
+          const day = entity.attributes.tomorrow_date;
+          return (entity.attributes.battery_plan || []).filter(p => p.x.startsWith(day)).map(p => [new Date(p.x).getTime(), Number(p.surplus_kwh)]).filter(p => Number.isFinite(p[1]));
+  - type: markdown
+    title: Jutro — decyzja ekonomiczna
+    content: >-
+      {% set e = 'sensor.energyplan_strategy_schedule' %}
+      {% set eco = state_attr(e, 'economic') or {} %}
+      {% set d = eco.decision or 'brak danych' %}
+      **Werdykt na jutro:** {{ d }} — {{ (eco.reason or '') }}
+
+      **Ceny jutra:** średnia ważona {{ eco.purchase_weighted_gross or '—' }} PLN/kWh brutto,
+      efektywna z limitem MAX {{ eco.effective_price_gross or '—' }} (limit brutto: {{ state_attr(e, 'max_cap_gross_pln_kwh') or 'nie ustawiony' }}).
+
+      **Okno najtańsze:** {{ eco.off_peak_price_gross or '—' }} | **Okno najdroższe:** {{ eco.peak_price_gross or '—' }}.
+
+      **Koszt ładowania:** {{ eco.charge_cost_gross or '—' }} PLN/kWh (sprzężenie {{ eco.spread_per_kwh or '—' }}).
+
+      **Wartość eksportu (RCE jutro):** {{ eco.export_price_gross or 'brak danych' }} PLN/kWh
+      vs nadwyżka PV w baterii: {{ eco.surplus_value_per_kwh or '—' }}.
+
+      **SOC:** {{ state_attr(e, 'soc_percent') if state_attr(e, 'soc_percent') is not none else 'brak' }}% →
+      docelowe **{{ state_attr(e, 'target_soc_percent') if state_attr(e, 'target_soc_percent') is not none else 'brak' }}%**.
+
+      *Prognoza PV i zużycia są szacowane (Open-Meteo + historyczny bilans); werdykt jest doradczy, nie steruje falownikiem.*
+  - type: entities
+    title: Strategia — dziś
+    entities:
+      - sensor.energyplan_strategy_status
+      - sensor.energyplan_strategy_pv
+      - sensor.energyplan_strategy_battery
+      - sensor.energyplan_strategy_heat
+      - sensor.energyplan_strategy_dhw
+  - type: entities
+    title: Rozliczenia (provisional) i faktura
+    entities:
+      - sensor.energyplan_settlement_status
+      - sensor.energyplan_settlement_import
+      - sensor.energyplan_settlement_export
+      - sensor.energyplan_settlement_credit
+      - sensor.energyplan_invoice_preview
+      - sensor.energyplan_invoice_main
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: TGE Fixing I i PSE RCE [PLN/kWh]
+    graph_span: 2d
+    span:
+      start: day
+    now:
+      show: true
+    series:
+      - entity: sensor.energyplan_market_chart_data
+        name: TGE Fixing I
+        type: line
+        data_generator: |
+          return (entity.attributes.tge_fixing_i_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
+      - entity: sensor.energyplan_market_chart_data
+        name: PSE RCE
+        type: line
+        data_generator: |
+          return (entity.attributes.pse_rce_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
+  - type: custom:apexcharts-card
+    header:
+      show: true
+      title: Jutro — akcje baterii (2=ładuj siecią, 1=ładuj PV, 0=uzyskaj z sieci, -1=rozładuj)
+    graph_span: 1d
+    span:
+      start: tomorrow
+    series:
+      - entity: sensor.energyplan_strategy_schedule
+        name: Magazyn
+        type: column
+        data_generator: |
+          const day = entity.attributes.tomorrow_date;
+          const code = {charge_grid:2, charge_pv:1, use_grid:0, use_battery:-1};
+          return (entity.attributes.battery_plan || []).filter(p => p.x.startsWith(day)).map(p => [new Date(p.x).getTime(), code[p.action] ?? null]);
+  - type: markdown
+    title: Źródła i pokrycie danych
+    content: >-
+      {% set e = 'sensor.energyplan_strategy_schedule' %}
+      **Ceny jutra:** {{ state_attr(e, 'tomorrow_price_coverage') or '0/24' }} |
+      **RCE jutra:** {{ state_attr(e, 'rce_tomorrow_intervals') or 0 }} interwałów |
+      **PV:** {{ state_attr(e, 'pv_forecast_source') or 'brak' }} ({{ state_attr(e, 'pv_forecast_coverage') or 0 }} h) |
+      **Zużycie:** {{ state_attr('sensor.energyplan_forecast_home_consumption', 'source') or 'brak' }} ({{ state_attr('sensor.energyplan_forecast_home_consumption', 'coverage') or '0/48' }}).
+
+      **Status planera:** {{ state_attr(e, 'planner_status') or 'brak' }}; brakujące: {{ (state_attr(e, 'planner_missing') or []) | join(', ') or 'brak' }}.
+
+      **Automatyzacje:** najpierw sprawdź `automation_allowed` i kompletność danych; stany `hold` nie sterują urządzeniami.

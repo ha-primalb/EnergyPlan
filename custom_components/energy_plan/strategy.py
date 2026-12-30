@@ -88,6 +88,103 @@ def plan(prices, export_prices, pv_forecast, home_forecast, soc, capacity_kwh,
         return result
 
 
+def effective_capped_price(prices, cap_gross_per_kwh):
+    """Hourly purchase price when a monthly MAX-type cap is in force.
+
+    The cap limits the whole month's sales cost, so the advisory per-hour
+    price is the consumption-weighted average of min(price, cap); it is
+    never above the uncapped prices.
+    """
+    if not prices or cap_gross_per_kwh is None:
+        return None
+    try:
+        cap = float(cap_gross_per_kwh)
+    except (TypeError, ValueError):
+        return None
+    if cap <= 0:
+        return None
+    weighted = sum(min(float(p), cap) * float(p) for p in prices.values())
+    total = sum(float(p) for p in prices.values())
+    return round(weighted / total, 6) if total else None
+
+
+def economic_decision(tomorrow_prices, export_price_gross, soc_percent, *,
+                      capacity_kwh, efficiency=0.9, degradation=0.15,
+                      cap_gross_per_kwh=None):
+    """Advisory verdict for tomorrow: charge from grid vs sell the PV surplus.
+
+    Prices are gross PLN/kWh (effective purchase price already cap-aware).
+    The export value is advisory (RCE forecast, deposit rules not modelled).
+    Fails closed to 'hold' on missing or invalid inputs.
+    """
+    base = {'verdict': 'hold', 'grid_charge': 'hold', 'surplus': 'hold',
+            'reason': '', 'purchase_weighted_gross': None,
+            'effective_price_gross': None, 'export_price_gross': None,
+            'off_peak_price_gross': None, 'peak_price_gross': None,
+            'charge_cost_gross': None, 'discharge_value_gross': None,
+            'spread_per_kwh': None, 'surplus_value_per_kwh': None}
+    try:
+        if not tomorrow_prices:
+            base['reason'] = 'no published prices for tomorrow'
+            return base
+        common = sorted(t for t, p in tomorrow_prices.items() if p is not None and isfinite(float(p)))
+        if not common:
+            base['reason'] = 'no usable prices for tomorrow'
+            return base
+        values = [float(tomorrow_prices[t]) for t in common]
+        weighted = sum(values) / len(values)
+        effective = float(effective_capped_price(tomorrow_prices, cap_gross_per_kwh) or weighted)
+        soc = 0.0 if soc_percent is None else float(soc_percent)
+        if not isfinite(soc) or not 0 <= soc <= 100:
+            base['reason'] = 'invalid soc'
+            return base
+        capacity = float(capacity_kwh)
+        eff = float(efficiency)
+        degradation = float(degradation)
+        if capacity <= 0 or not 0 < eff <= 1 or degradation < 0:
+            base['reason'] = 'invalid battery parameters'
+            return base
+        # Cheapest and priciest published hours of tomorrow are the natural
+        # charge window (off-peak) and discharge window (peak).
+        by_price = sorted(common, key=lambda t: (float(tomorrow_prices[t]), t))
+        off, peak = by_price[0], by_price[-1]
+        off_price, peak_price = float(tomorrow_prices[off]), float(tomorrow_prices[peak])
+        # One kWh discharged costs its round-trip price plus degradation.
+        charge_cost = effective / eff + degradation
+        discharge_value = peak_price
+        surplus_value = peak_price * eff - degradation
+        export_price = float(export_price_gross) if export_price_gross is not None else None
+        if export_price is not None and (not isfinite(export_price) or export_price < 0):
+            export_price = None
+        spread = discharge_value - charge_cost
+        if export_price is None:
+            surplus = 'unknown_value'
+            surplus_value_per_kwh = None
+        else:
+            surplus_value_per_kwh = export_price - surplus_value
+            surplus = 'export_surplus' if surplus_value_per_kwh > 0 else 'store_surplus'
+        grid = 'charge' if spread > 0 and soc < 95 else 'hold'
+        if export_price is None:
+            verdict = grid
+            reason = (f"charge cost {charge_cost:.3f} vs peak {discharge_value:.3f}; "
+                      "export value unknown - no surplus recommendation")
+        else:
+            verdict = surplus
+            reason = (f"export {export_price:.3f}/kWh vs battery peak value {surplus_value:.3f}/kWh; "
+                      f"grid charge spread {spread:+.3f}/kWh")
+        return {**base, 'verdict': verdict, 'grid_charge': grid, 'surplus': surplus,
+                'reason': reason, 'purchase_weighted_gross': round(weighted, 4),
+                'effective_price_gross': round(effective, 4),
+                'export_price_gross': (round(export_price, 4) if export_price is not None else None),
+                'off_peak_price_gross': round(off_price, 4), 'peak_price_gross': round(peak_price, 4),
+                'charge_cost_gross': round(charge_cost, 4), 'discharge_value_gross': round(discharge_value, 4),
+                'spread_per_kwh': round(spread, 4),
+                'surplus_value_per_kwh': (round(surplus_value_per_kwh, 4) if surplus_value_per_kwh is not None else None)}
+    except (TypeError, ValueError, OverflowError):
+        base['reason'] = 'invalid inputs'
+        return base
+
+
 def decide(purchase, export, battery_cost, efficiency, soc=None, pv_surplus=None, demand=None):
     """Legacy compatibility for existing StrategySensor; always advisory-only."""
     base = {'status': 'missing_prices' if purchase is None or export is None else 'missing_operational_inputs',

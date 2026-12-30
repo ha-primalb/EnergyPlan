@@ -23,3 +23,8 @@ Standardowa karta `history-graph` pokazuje historię encji, nie przyszły rozkł
 ### Uwaga o czasie
 
 Prosta seria jutra konwertuje godziny lokalne z TGE. W dniach zmiany czasu letniego/zimowego może wymagać korekty. Nie używaj tego wykresu do rozliczeń finansowych.
+
+## Dashboardy strategii
+
+- `energyplan_lovelace_strategia_v6.yaml` — widok „dziś i jutro”: bieżące ceny, prognoza zużycia (godzina z tydzień wcześniej, z bilansu liczników), cena vs nadwyżka PV na jutro, werdykt ekonomiczny i akcje baterii. Wymaga ApexCharts Card. Werdykt jest doradczy i nie steruje urządzeniami.
+- Starsze warianty: `energyplan_lovelace_strategia_v4.yaml`, `energyplan_lovelace_strategia_v5.yaml`, `energyplan_strategy_stage1.yaml`, `energyplan_strategy_diagnostic.yaml`, `energyplan_market_prices.yaml`.

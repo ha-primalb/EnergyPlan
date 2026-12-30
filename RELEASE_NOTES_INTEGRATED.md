@@ -1,5 +1,46 @@
 # EnergyPlan changelog
 
+## 0.5.0-alpha.5 (2026-12-30)
+
+- Strategy: decyzja ekonomiczna na jutro (ładowanie z sieci vs sprzedaż
+  nadwyżki PV). Nowe, czyste funkcje w [`strategy.py`](custom_components/energy_plan/strategy.py):
+  - `effective_capped_price()` — cena efektywna z limitem MAX (miesięczny cap
+    brutto ogranicza koszt sprzedaży; cena godzinowa = średnia ważona
+    `min(cena, cap)` i nigdy nie przekracza cen bez capu).
+  - `economic_decision()` — werdykt fail-closed: porównuje koszt ładowania
+    (cena efektywna / η + degradacja) z wartością rozładowania (cena szczytu
+    jutra) oraz wartość eksportu (średnia RCE jutra) z wartością nadwyżki w
+    baterii. Zwraca `hold` przy brakach lub niepoprawnych danych (SOC,
+    pojemność, efektywność). Wszystkie ceny brutto PLN/kWh.
+- [`StrategyScheduleSensor`](custom_components/energy_plan/sensor.py): do planu
+  dodał jutrzejsze ceny, średnią RCE jutra (wartość eksportu), limit MAX, oraz
+  pełny werdykt ekonomiczny w atrybucie `economic`; słucha teraz też koordynatora
+  RCE (wcześniej tylko TGE + Open-Meteo PV).
+- [`StrategySensor`](custom_components/energy_plan/sensor.py): zamiast
+  niekompletnego stuba `decide()` **lustruje** atrybuty
+  `strategy_schedule` (jedyne źródło prawdy) i aktualizuje się natychmiast po
+  zmianie tego sensora (listener stanu), nie czekając na godzinny tick. Stany:
+  `status`=planer, `pv`=nadwyżka, `battery`=ładuj siecią, `dhw`/`heat`=boost/hold.
+- [`HomeForecastSensor`](custom_components/energy_plan/sensor.py): domowe
+  zużycie liczone **z bilansu 5 liczników** (import − export + PV ± bateria)
+  przez `calculate_hourly_home()`, a pojedyncza statystyka jest fallbackiem;
+  atrybut `source` wskazuje, skąd są dane.
+- [`recorder_history.py`](custom_components/energy_plan/recorder_history.py):
+  - `_candidate_statistic_ids()` — podana encja jest próbowana także jako
+    auto-statystyka (`.total`, `.energy`, `.sum`), więc konfiguracja przyjmuje
+    i statystykę, i encję, którą ją obejmuje.
+  - `statistics_during_period()` wywoływane w stabilnej, pozycyjnej formie
+    (słownik `types=` rzucałby `TypeError` na niektórych wersjach HA);
+    normalizator i tak wymaga `change`, więc pozostałe typy są traktowane jako
+    brak danych.
+- Dashboard v6 [`dashboards/energyplan_lovelace_strategia_v6.yaml`](dashboards/energyplan_lovelace_strategia_v6.yaml):
+  widok „dziś + jutro” — bieżące ceny, prognoza zużycia (godzina z tydzień
+  wcześniej), cena vs nadwyżka PV na jutro, werdykt ekonomiczny i akcje baterii.
+- Testy: [`tests/test_economic_decision.py`](tests/test_economic_decision.py)
+  (11 testów: hold przy brakach, sprzedaż vs magazynowanie, cap, SOC pełne,
+  niepoprawne dane, kandydackie ID statystyk).
+- Quality: `pytest` 65 testów; `ruff check` 0 błędów.
+
 ## 0.5.0-alpha.4 (2026-12-30)
 
 - P1: koordynatory TGE/RCE/Open-Meteo PV są rejestrowane w HA i odświeżają się

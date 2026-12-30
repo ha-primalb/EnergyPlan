@@ -27,7 +27,7 @@ from .const import (
 )
 from .pv_forecast import parse_pv_forecast, parse_soc
 from .recorder_history import async_read_hourly_consumption, shift_weekly_profile
-from .strategy import decide, plan, select_boost_hours
+from .strategy import economic_decision, plan, select_boost_hours
 from .tariffs.validator import zone_at
 
 
@@ -491,6 +491,10 @@ class StrategySensor(BaseEnergySensor):
         data = self.hass.data[DOMAIN][self.entry.entry_id]
         self.async_on_remove(data['tge'].async_add_listener(self._refresh))
         self.async_on_remove(data['rce'].async_add_listener(self._refresh))
+        # The schedule sensor is the plan's single source of truth; mirror it
+        # immediately when it changes instead of waiting for the hourly tick.
+        self.async_on_remove(async_track_state_change_event(
+            self.hass, 'sensor.energyplan_strategy_schedule', self._refresh))
         self.async_on_remove(async_track_time_change(self.hass, self._tick, minute=0, second=0))
         self._refresh()
 
@@ -500,22 +504,32 @@ class StrategySensor(BaseEnergySensor):
 
     @callback
     def _refresh(self):
-        # Conservative until operational inputs are explicitly configured:
-        # report the specific missing inputs instead of a generic reason.
-        missing = [
-            key for key in ('strategy_soc_entity', 'strategy_pv_forecast_entity',
-                            'strategy_pv_peak_kwp')
-            if not self.config.get(key)
-        ]
-        reason = (
-            'missing inputs: ' + ', '.join(missing)
-            if missing else 'operational inputs configured; decision logic pending (stage 1 is advisory only)'
-        )
-        result = decide(None, None, float(self.config.get('battery_degradation_pln_kwh', 0.15)),
-                        float(self.config.get('battery_roundtrip_efficiency', 0.90)))
-        self._attr_native_value = result[self.kind]
-        self._attr_extra_state_attributes = {**result, 'advisory_only': True,
-            'automation_allowed': False, 'reason': reason}
+        # The schedule sensor is the single source of truth; mirror its current
+        # recommendation instead of recomputing a second (divergent) plan here.
+        schedule = self.hass.states.get('sensor.energyplan_strategy_schedule')
+        attrs = schedule.attributes if schedule else {}
+        planner = attrs.get('planner_status', 'missing_data')
+        missing = attrs.get('planner_missing', [])
+        economic = attrs.get('economic', {}) or {}
+        now_iso = dt_util.now().replace(minute=0, second=0, microsecond=0).isoformat()
+        in_hours = {name: (now_iso in attrs.get(name, [])) for name in ('dhw_hours', 'heat_hours')}
+        if self.kind == 'status':
+            value = planner
+        elif self.kind == 'pv':
+            value = economic.get('surplus') or attrs.get('pv_recommendation', 'hold')
+        elif self.kind == 'battery':
+            value = economic.get('grid_charge') or attrs.get('battery_recommendation', 'hold')
+        elif self.kind == 'dhw':
+            value = 'boost' if in_hours['dhw_hours'] else 'hold'
+        else:
+            value = 'boost' if in_hours['heat_hours'] else 'hold'
+        self._attr_native_value = value
+        self._attr_extra_state_attributes = {
+            'planner_status': planner, 'planner_missing': list(missing),
+            'economic_verdict': economic.get('verdict', 'hold'),
+            'economic_reason': economic.get('reason', ''),
+            'advisory_only': True, 'automation_allowed': False,
+            'reason': f"mirror of strategy schedule ({planner})"}
         self.async_write_ha_state()
 
 
@@ -551,7 +565,8 @@ class HomeForecastSensor(BaseEnergySensor):
             'charge': self.config.get('strategy_battery_charge_entity'),
             'discharge': self.config.get('strategy_battery_discharge_entity'),
         }
-        if not source and not all(balance_sources.values()):
+        use_balance = all(balance_sources.values())
+        if not use_balance and not source:
             self._attr_native_value = None
             self._attr_extra_state_attributes = {'status': 'not_configured', 'points': [],
                 'missing_sources': [key for key, value in balance_sources.items() if not value]}
@@ -559,27 +574,35 @@ class HomeForecastSensor(BaseEnergySensor):
             return
         now = dt_util.now().replace(minute=0, second=0, microsecond=0)
         target = [now + timedelta(hours=i) for i in range(48)]
+        history_source = 'balance(import,export,pv,battery)' if use_balance else source
         try:
             begin = target[0] - timedelta(days=7)
             finish = target[-1] - timedelta(days=7) + timedelta(hours=1)
-            if source:
-                history = await async_read_hourly_consumption(self.hass, source, begin, finish)
-            else:
+            if use_balance:
+                # Five counters are the primary demand model; a single statistic
+                # is the fallback when the full balance cannot be configured.
                 from .energy_balance import calculate_hourly_home
-                series = {}
-                for key, entity_id in balance_sources.items():
-                    series[key] = await async_read_hourly_consumption(self.hass, entity_id, begin, finish)
+                series = {key: await async_read_hourly_consumption(self.hass, entity_id, begin, finish)
+                          for key, entity_id in balance_sources.items()}
                 history = calculate_hourly_home(series['import'], series['export'], series['pv'],
                                                 series['charge'], series['discharge'])
+                # A counter whose long-term statistics are disabled returns an
+                # empty series and breaks the balance; use the single statistic
+                # if one is configured instead of going empty.
+                if not history and source:
+                    history = await async_read_hourly_consumption(self.hass, source, begin, finish)
+                    history_source = source
+            elif source:
+                history = await async_read_hourly_consumption(self.hass, source, begin, finish)
             forecast = shift_weekly_profile(history, target)
             points = [{'x': t.isoformat(), 'y': round(value, 4)} for t, value in sorted(forecast.items())]
             self._attr_native_value = round(sum(forecast.values()), 3) if points else None
             self._attr_extra_state_attributes = {'status': 'ok' if len(points) == len(target) else 'partial',
-                'source': source or balance_sources, 'points': points, 'coverage': f'{len(points)}/{len(target)}',
+                'source': history_source, 'points': points, 'coverage': f'{len(points)}/{len(target)}',
                 'note': 'Same weekday and hour from previous week; measured consumption, not grid import'}
         except (ValueError, TypeError, RuntimeError, ImportError, KeyError) as exc:
             self._attr_native_value = None
-            self._attr_extra_state_attributes = {'status': 'error', 'points': [], 'reason': str(exc), 'source': source}
+            self._attr_extra_state_attributes = {'status': 'error', 'points': [], 'reason': str(exc), 'source': history_source}
         self.async_write_ha_state()
 
 
@@ -596,6 +619,7 @@ class StrategyScheduleSensor(BaseEnergySensor):
         await super().async_added_to_hass()
         data = self.hass.data[DOMAIN][self.entry.entry_id]
         self.async_on_remove(data['tge'].async_add_listener(self._refresh))
+        self.async_on_remove(data['rce'].async_add_listener(self._refresh))
         self.async_on_remove(data['open_meteo_pv'].async_add_listener(self._refresh))
         inputs = [self.config.get('strategy_soc_entity'), self.config.get('strategy_pv_forecast_entity'),
                   'sensor.energyplan_forecast_home_consumption']
@@ -643,6 +667,7 @@ class StrategyScheduleSensor(BaseEnergySensor):
                 continue
             price = (sale + float(dist['zones'][zone_d]) + float(config.get('additional_variable_fees_net_per_kwh', 0))) * (1 + float(config.get('vat_percent', 23)) / 100)
             prices[t] = round(price, 5)
+        tomorrow = (now + timedelta(days=1)).date()
         def chosen(day, night):
             # Choose separately for each local calendar day.
             selected = set()
@@ -686,6 +711,22 @@ class StrategyScheduleSensor(BaseEnergySensor):
             heat_day=int(config.get('strategy_heat_day_hours', 2)),
             heat_night=int(config.get('strategy_heat_night_hours', 2)))
         current = forecast_plan.get('hours', {}).get(now.isoformat(), {})
+        # Tomorrow's published prices drive the economic charge-vs-export verdict.
+        tomorrow_prices = {t: p for t, p in prices.items() if t.date() == tomorrow}
+        # Advisory export value: average of tomorrow's published PSE RCE, PLN/kWh.
+        rce = data['rce']
+        rce_local_tz = ZoneInfo('Europe/Warsaw')
+        export_values = [price for stamp, price in rce.prices.items()
+                         if datetime.fromisoformat(stamp).astimezone(rce_local_tz).date() == tomorrow]
+        export_price = (sum(export_values) / len(export_values) / 1000) if len(export_values) >= 24 else None
+        cap_net = float(config.get('dynamic_max_weighted_cap_net_per_kwh', 0) or 0)
+        cap_gross = cap_net * (1 + float(config.get('vat_percent', 23)) / 100) if cap_net else None
+        economic = economic_decision(
+            tomorrow_prices, export_price, soc,
+            capacity_kwh=float(config.get('strategy_battery_capacity_kwh', 15)),
+            efficiency=float(config.get('battery_roundtrip_efficiency', 0.9)),
+            degradation=float(config.get('battery_degradation_pln_kwh', 0.15)),
+            cap_gross_per_kwh=cap_gross)
         self._attr_native_value = 'advisory' if prices else 'waiting_for_prices'
         self._attr_extra_state_attributes = {
             'sales_tariff': config.get('sales_tariff'), 'distribution_tariff': config.get('distribution_tariff'),
@@ -702,9 +743,15 @@ class StrategyScheduleSensor(BaseEnergySensor):
             'pv_recommendation': current.get('pv', 'hold'),
             'battery_plan': [{'x': x, 'action': row['battery'], 'pv': row['pv'],
                               'surplus_kwh': row['forecast_surplus_kwh']}
-                             for x, row in forecast_plan.get('hours', {}).items()],
+                              for x, row in forecast_plan.get('hours', {}).items()],
             'schedule': schedule, 'dhw_hours': [t.isoformat() for t in sorted(dhw)],
             'heat_hours': [t.isoformat() for t in sorted(heat)],
+            'tomorrow_date': tomorrow.isoformat(),
+            'tomorrow_price_coverage': f'{len(tomorrow_prices)}/24',
+            'tomorrow_export_price_pln_kwh': (round(export_price, 4) if export_price is not None else None),
+            'rce_tomorrow_intervals': len(export_values),
+            'max_cap_gross_pln_kwh': (round(cap_gross, 4) if cap_gross else None),
+            'economic': economic,
             'automation_allowed': False,
             'reason': 'Advisory boost schedule; temperature, PV forecast, SOC and device safety not validated',
             'coverage': f'{len(prices)}/48',
