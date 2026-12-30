@@ -1,6 +1,6 @@
 """Advisory hourly PV estimate using Open-Meteo shortwave radiation.
 
-This is a horizontal-irradiance approximation, not a panel-plane PV model.
+This is a panel-plane irradiance approximation, not a panel-plane PV model.
 """
 from datetime import timedelta
 from zoneinfo import ZoneInfo
@@ -16,7 +16,7 @@ PL = ZoneInfo('Europe/Warsaw')
 
 def estimate_hourly(payload, kwp, performance_ratio=0.80):
     hourly = payload.get('hourly') or {}
-    times, irradiance = hourly.get('time', []), hourly.get('shortwave_radiation', [])
+    times, irradiance = hourly.get('time', []), hourly.get('global_tilted_irradiance', [])
     if not times or len(times) != len(irradiance):
         raise ValueError('Open-Meteo hourly radiation data incomplete')
     from datetime import datetime
@@ -44,8 +44,10 @@ class OpenMeteoPVCoordinator(DataUpdateCoordinator):
             self.last_error = 'Configure PV peak power (kWp)'
             return dict(self.cached)
         params = {'latitude': self.hass.config.latitude, 'longitude': self.hass.config.longitude,
-                  'hourly': 'shortwave_radiation', 'forecast_days': 3,
-                  'timezone': 'Europe/Warsaw'}
+                  'hourly': 'global_tilted_irradiance', 'forecast_days': 3,
+                  'timezone': 'Europe/Warsaw',
+                  'tilt': float(config.get('strategy_pv_tilt_deg', 30)),
+                  'azimuth': float(config.get('strategy_pv_azimuth_deg', 0))}
         try:
             session = async_get_clientsession(self.hass)
             async with session.get('https://api.open-meteo.com/v1/forecast', params=params,

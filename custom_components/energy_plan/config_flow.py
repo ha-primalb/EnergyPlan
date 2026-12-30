@@ -122,6 +122,8 @@ class _Wizard:
         _entity(fields, "strategy_pv_forecast_entity", self._draft, default=self._pv_forecast_default())
         fields[vol.Optional("strategy_pv_peak_kwp", default=self._draft.get("strategy_pv_peak_kwp", 0.0))] = vol.Coerce(float)
         fields[vol.Optional("strategy_pv_performance_ratio", default=self._draft.get("strategy_pv_performance_ratio", 0.80))] = vol.Coerce(float)
+        fields[vol.Optional("strategy_pv_tilt_deg", default=self._draft.get("strategy_pv_tilt_deg", 30.0))] = vol.All(vol.Coerce(float), vol.Range(min=0, max=90))
+        fields[vol.Optional("strategy_pv_azimuth_deg", default=self._draft.get("strategy_pv_azimuth_deg", 0.0))] = vol.All(vol.Coerce(float), vol.Range(min=-180, max=180))
         for key, default, maximum in (("strategy_battery_capacity_kwh", 15, 1000),
                                       ("strategy_dhw_day_hours", 1, 16),
                                       ("strategy_dhw_night_hours", 1, 8),

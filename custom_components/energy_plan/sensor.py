@@ -533,6 +533,7 @@ class StrategyScheduleSensor(BaseEnergySensor):
         await super().async_added_to_hass()
         data = self.hass.data[DOMAIN][self.entry.entry_id]
         self.async_on_remove(data['tge'].async_add_listener(self._refresh))
+        self.async_on_remove(data['open_meteo_pv'].async_add_listener(self._refresh))
         inputs = [self.config.get('strategy_soc_entity'), self.config.get('strategy_pv_forecast_entity'),
                   'sensor.energyplan_forecast_home_consumption']
         inputs = [entity for entity in inputs if entity]
@@ -593,6 +594,14 @@ class StrategyScheduleSensor(BaseEnergySensor):
         pv_state = self.hass.states.get(pv_entity) if pv_entity else None
         tz = ZoneInfo(self.hass.config.time_zone)
         pv_forecast = parse_pv_forecast(pv_state.attributes, local_tz=tz) if pv_state else {}
+        pv_source = pv_entity if pv_forecast else 'open_meteo_direct'
+        if not pv_forecast:
+            for stamp, value in data['open_meteo_pv'].cached.items():
+                try:
+                    hour = datetime.fromisoformat(stamp).astimezone(tz)
+                    pv_forecast[hour] = float(value)
+                except (ValueError, TypeError):
+                    continue
         home_state = self.hass.states.get('sensor.energyplan_forecast_home_consumption')
         home_forecast = {}
         if home_state:
@@ -617,7 +626,7 @@ class StrategyScheduleSensor(BaseEnergySensor):
             'sales_tariff_name': sales.get('name') if sales else None,
             'distribution_tariff_name': dist.get('name') if dist else None,
             'pricing_basis': 'TGE Fixing I + sales markup + selected distribution tariff + variable fees + VAT' if sales and sales.get('pricing_model') == 'dynamic_fixing_i' else 'Configured fixed sales + selected distribution tariff + VAT',
-            'soc_percent': soc, 'pv_forecast_source': pv_entity,
+            'soc_percent': soc, 'pv_forecast_source': pv_source,
             'pv_forecast_coverage': len(pv_forecast),
             'home_forecast_coverage': len(home_forecast),
             'planner_status': forecast_plan.get('status'),
@@ -661,7 +670,7 @@ class OpenMeteoPVSensor(BaseEnergySensor):
         if self.kind == 'status':
             self._attr_native_value = 'ok' if pv.last_success and not pv.last_error else ('stale' if pv.cached else 'unavailable')
             self._attr_extra_state_attributes = {'last_success': pv.last_success, 'last_error': pv.last_error,
-                                                  'method': 'Open-Meteo shortwave horizontal radiation estimate'}
+                                                  'method': 'Open-Meteo global tilted irradiance estimate'}
         else:
             if self.kind == 'today':
                 a, b = start, start + timedelta(days=1)
@@ -675,5 +684,5 @@ class OpenMeteoPVSensor(BaseEnergySensor):
             self._attr_native_value = round(sum(p['y'] for p in points), 3) if points else None
             self._attr_extra_state_attributes = {'hourly': points, 'source': 'open-meteo', 'estimated': True,
                                                  'last_success': pv.last_success, 'last_error': pv.last_error,
-                                                 'method': 'shortwave radiation x kWp x performance ratio'}
+                                                 'method': 'global tilted irradiance x kWp x performance ratio'}
         self.async_write_ha_state()
