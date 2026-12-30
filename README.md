@@ -25,11 +25,42 @@ Alternatively copy `custom_components/energy_plan` to `/config/custom_components
 
 ## Entities
 
-- `sensor.energy_plan_sales_price_gross` (actual entity ID may differ)
-- `sensor.energy_plan_distribution_price_gross`
-- `sensor.energy_plan_combined_price_gross`
-- `sensor.energy_plan_import_source_status`
-- `sensor.energy_plan_export_source_status`
+Prices (PLN/kWh gross):
+
+- `sensor.energyplan_price_sales`
+- `sensor.energyplan_price_distribution`
+- `sensor.energyplan_price_total`
+
+Source status:
+
+- `sensor.energyplan_source_import_entity`
+- `sensor.energyplan_source_export_entity`
+
+Market data (hourly series in attributes; `PLN/kWh`):
+
+- `sensor.energyplan_market_chart_data`
+- `sensor.energyplan_tge_three_days` (`PLN/MWh`)
+- `sensor.energyplan_tge_fixing_i_today` / `sensor.energyplan_tge_fixing_i_tomorrow`
+- `sensor.energyplan_pse_rce_current` / `sensor.energyplan_pse_rce_tomorrow_average`
+
+Settlement and invoice:
+
+- `sensor.energyplan_settlement_status` / `_import` / `_export` / `_credit`
+- `sensor.energyplan_invoice_preview`
+- `sensor.energyplan_invoice_main` / `sensor.energyplan_invoice_comparison`
+
+Strategy (advisory only):
+
+- `sensor.energyplan_strategy_status` / `_pv` / `_battery` / `_heat` / `_dhw`
+- `sensor.energyplan_strategy_schedule`
+- `sensor.energyplan_forecast_home_consumption`
+- `sensor.energyplan_pv_forecast_today` / `_tomorrow` / `_next_24h` / `_status`
+
+Controls:
+
+- `select.energyplan_billing_month`
+- `select.energyplan_invoice_tariff`
+- `button.energyplan_previous_month` / `button.energyplan_next_month`
 
 Prices are variable net zone rates multiplied by (1 + configured VAT/100). Fixed charges and all other bill components are **excluded**. Source status checks existence, numeric state and unit, not metrological accuracy or timeliness.
 

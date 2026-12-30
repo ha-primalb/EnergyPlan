@@ -22,17 +22,17 @@ cards:
         name: Zakup brutto (zmienne)
         type: line
         data_generator: |
-          return entity.attributes.purchase_total_gross_pln_kwh || [];
+          return (entity.attributes.purchase_total_gross_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
       - entity: sensor.energyplan_market_chart_data
         name: Eksport (RCE + dodatek)
         type: line
         data_generator: |
-          return entity.attributes.export_value_pln_kwh || [];
+          return (entity.attributes.export_value_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
       - entity: sensor.energyplan_market_chart_data
         name: TGE netto
         type: line
         data_generator: |
-          return entity.attributes.tge_fixing_i_pln_kwh || [];
+          return (entity.attributes.tge_fixing_i_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
   - type: entities
     title: Dane i diagnostyka
     entities:

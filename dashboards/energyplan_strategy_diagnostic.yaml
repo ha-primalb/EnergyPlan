@@ -10,12 +10,12 @@ cards:
     square: false
     cards:
       - type: gauge
-        entity: sensor.energyplan_combined_price_gross
+        entity: sensor.energyplan_price_total
         name: Cena łączna teraz
         min: 0
         max: 2
       - type: gauge
-        entity: sensor.energyplan_distribution_price_gross
+        entity: sensor.energyplan_price_distribution
         name: Dystrybucja teraz
         min: 0
         max: 1
@@ -48,12 +48,12 @@ cards:
         name: Zakup brutto zmienny
         type: line
         data_generator: |
-          return entity.attributes.purchase_total_gross_pln_kwh || [];
+          return (entity.attributes.purchase_total_gross_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
       - entity: sensor.energyplan_market_chart_data
         name: Eksport z dodatkiem
         type: line
         data_generator: |
-          return entity.attributes.export_value_pln_kwh || [];
+          return (entity.attributes.export_value_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
   - type: custom:apexcharts-card
     header:
       show: true
@@ -66,28 +66,28 @@ cards:
       - entity: sensor.energyplan_market_chart_data
         name: TGE PLN/kWh
         data_generator: |
-          return entity.attributes.tge_fixing_i_pln_kwh || [];
+          return (entity.attributes.tge_fixing_i_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
       - entity: sensor.energyplan_market_chart_data
         name: RCE PLN/kWh
         data_generator: |
-          return entity.attributes.pse_rce_pln_kwh || [];
+          return (entity.attributes.pse_rce_pln_kwh || []).map(p => [new Date(p.x).getTime(), Number(p.y)]).filter(p => Number.isFinite(p[1]));
   - type: entities
     title: Kontrola cen i danych
     entities:
       - sensor.energyplan_market_chart_data
       - sensor.energyplan_tge_three_days
       - sensor.energyplan_tge_source_status
-      - sensor.energyplan_tge_fixing_i_today_price
-      - sensor.energyplan_tge_fixing_i_tomorrow_price
+      - sensor.energyplan_tge_fixing_i_today
+      - sensor.energyplan_tge_fixing_i_tomorrow
       - sensor.energyplan_pse_rce_current
-      - sensor.energyplan_sales_price_gross
-      - sensor.energyplan_distribution_price_gross
-      - sensor.energyplan_combined_price_gross
+      - sensor.energyplan_price_sales
+      - sensor.energyplan_price_distribution
+      - sensor.energyplan_price_total
   - type: entities
     title: Rozliczenia i jakość danych
     entities:
-      - sensor.energyplan_import_source_status
-      - sensor.energyplan_export_source_status
+      - sensor.energyplan_source_import_entity
+      - sensor.energyplan_source_export_entity
       - sensor.energyplan_settlement_status
       - sensor.energyplan_settlement_import
       - sensor.energyplan_settlement_export
