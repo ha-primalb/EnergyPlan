@@ -4,7 +4,7 @@ Custom integration for Home Assistant. Separate sales and distribution tariff ca
 
 ## Wersja
 
-Aktualna wersja: **0.5.0-alpha.3** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
+Aktualna wersja: **0.5.0-alpha.4** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
 Pełny changelog: [`RELEASE_NOTES_INTEGRATED.md`](RELEASE_NOTES_INTEGRATED.md).
 
 Custom integration for Home Assistant. Separate sales and distribution tariff catalogs, strict JSON validation, current **illustrative** gross variable prices, and basic HA sensor availability checks.
@@ -112,7 +112,7 @@ Zobacz [RENAME_NOTES.md](RENAME_NOTES.md). Zmiana domeny HA wymaga ponownej konf
 
 ## Wersja
 
-Aktualna wersja: **0.5.0-alpha.3** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
+Aktualna wersja: **0.5.0-alpha.4** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
 Pełny changelog: [`RELEASE_NOTES_INTEGRATED.md`](RELEASE_NOTES_INTEGRATED.md).
 
 ## Audyt i dokumentacja

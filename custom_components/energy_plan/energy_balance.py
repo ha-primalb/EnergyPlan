@@ -1,6 +1,7 @@
 """Hourly household consumption from five independent energy counters."""
 from math import isfinite
 
+
 def calculate_hourly_home(import_kwh, export_kwh, pv_kwh, charge_kwh, discharge_kwh):
     """Return only complete, physically plausible hourly values; never invent zeroes."""
     maps = (import_kwh, export_kwh, pv_kwh, charge_kwh, discharge_kwh)

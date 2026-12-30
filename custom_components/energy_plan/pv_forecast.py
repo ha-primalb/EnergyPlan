@@ -4,6 +4,7 @@ Accept only explicit timestamped energy-per-hour data. Do not interpret daily
 energy totals or instantaneous power as hourly production.
 """
 from __future__ import annotations
+
 from datetime import datetime
 from math import isfinite
 
@@ -30,7 +31,7 @@ def parse_pv_forecast(attributes, *, local_tz=None):
         if not isinstance(stamp, str):
             continue
         try:
-            dt = datetime.fromisoformat(stamp.replace('Z', '+00:00'))
+            dt = datetime.fromisoformat(stamp)
             if dt.tzinfo is None:
                 # An unqualified timestamp cannot be safely aligned to TGE hours.
                 continue

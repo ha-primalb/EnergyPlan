@@ -1,5 +1,6 @@
-from .controls import MonthSelect, TariffSelect
 from .const import DOMAIN
+from .controls import MonthSelect, TariffSelect
+
 
 async def async_setup_entry(hass, entry, async_add_entities):
     month = MonthSelect(entry)

@@ -1,6 +1,7 @@
 """In-memory profile registry, ready for future HA storage adapter."""
 from .model import BillingProfile
 
+
 class ProfileManager:
     def __init__(self):
         self._profiles = {}

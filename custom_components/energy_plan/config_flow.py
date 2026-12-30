@@ -10,7 +10,7 @@ from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
-from .tariffs.validator import load_catalog, TariffError
+from .tariffs.validator import TariffError, load_catalog
 
 DOMAIN = "energy_plan"
 ROOT = Path(__file__).parent / "tariffs"
@@ -60,7 +60,7 @@ class _Wizard:
                 continue
             if parse_pv_forecast(state.attributes):
                 matches.append(state.entity_id)
-        return sorted(matches)[0] if matches else None
+        return min(matches) if matches else None
 
     def _solarman_default(self, entity_id):
         """Suggest a Solarman entity only if it really exists in this HA."""

@@ -1,9 +1,12 @@
+import sys
+import types
 from pathlib import Path
-import sys, types
+
 root=Path(__file__).resolve().parents[1]/"custom_components/energy_plan/billing"
 sys.modules.setdefault("billing",types.ModuleType("billing"))
 sys.modules["billing"].__path__=[str(root)]
 from billing.live_preview import calculate_live
+
 
 def tariff(kind, model=None):
     v={'kind':kind,'name':'Custom verified tariff','valid_from':'2020-01-01','valid_to':'2099-12-31','zones':{'all':'0.2'},'periods':[{'days':list(range(7)),'start':0,'end':24,'zone':'all'}]}

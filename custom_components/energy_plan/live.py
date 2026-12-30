@@ -3,18 +3,30 @@
 Does not invent missing measurements. Persistence is independent of Recorder.
 """
 from __future__ import annotations
-from datetime import datetime, timezone, timedelta
+
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
-from homeassistant.helpers.storage import Store
-from homeassistant.helpers.event import async_track_time_change
+
 from homeassistant.core import callback
+from homeassistant.helpers.event import async_track_time_change
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
-from .const import (CONF_GRID_IMPORT, CONF_GRID_EXPORT, CONF_SETTLEMENT,
-                    CONF_DYNAMIC_MARKUP, CONF_DYNAMIC_CAP, CONF_DYNAMIC_VERIFIED,
-                    CONF_VAT, DEFAULT_VAT,
-                    CONF_IMPORT, CONF_EXPORT)
-from .billing.settlement import settle
+
 from .billing.live_preview import calculate_live
+from .billing.settlement import settle
+from .const import (
+    CONF_DYNAMIC_CAP,
+    CONF_DYNAMIC_MARKUP,
+    CONF_DYNAMIC_VERIFIED,
+    CONF_EXPORT,
+    CONF_GRID_EXPORT,
+    CONF_GRID_IMPORT,
+    CONF_IMPORT,
+    CONF_SETTLEMENT,
+    CONF_VAT,
+    DEFAULT_VAT,
+)
+
 
 class LiveJournal:
     def __init__(self, hass, entry, rce, tge):
@@ -142,7 +154,7 @@ class LiveJournal:
                 stamp = datetime.fromisoformat(r['timestamp'])
                 buckets[stamp.replace(minute=0, second=0, microsecond=0)].append(r)
             hourly = []
-            for stamp, items in sorted(buckets.items()):
+            for _stamp, items in sorted(buckets.items()):
                 # Four complete quarter-hours; hourly arithmetic mean of quarter-hour RCE is provisional.
                 minutes = [datetime.fromisoformat(r['timestamp']).minute for r in items]
                 prices = {r.get('rce_pln_mwh') for r in items}
@@ -165,9 +177,10 @@ class LiveJournal:
         return result
 
     def invoice_preview(self, catalogs, month=None):
-        from .const import CONF_SALES, CONF_DISTRIBUTION, CONF_VAT
+        from .const import CONF_DISTRIBUTION, CONF_SALES
         opts = {**self.entry.data, **self.entry.options}
         from pathlib import Path
+
         from .tariffs.validator import tariff_versions
         root = Path(__file__).parent / 'tariffs'
         sales = tariff_versions(root, 'sales', opts.get(CONF_SALES))

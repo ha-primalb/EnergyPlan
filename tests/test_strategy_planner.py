@@ -1,13 +1,14 @@
-from datetime import datetime, timedelta, timezone
 import importlib.util
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
 spec = importlib.util.spec_from_file_location("strategy", Path(__file__).resolve().parents[1] / "custom_components" / "energy_plan" / "strategy.py")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 weekly_profile, select_boost_hours, plan = module.weekly_profile, module.select_boost_hours, module.plan
 
 def hours(n=24):
-    start = datetime(2026, 12, 30, tzinfo=timezone.utc)
+    start = datetime(2026, 12, 30, tzinfo=UTC)
     return [start + timedelta(hours=i) for i in range(n)]
 
 def test_weekday_mapping():

@@ -18,7 +18,7 @@ def settle(rows, mode, *, opust=Decimal('0.7'), opening_kwh=0,
     """
     if mode not in MODES:
         raise ValueError('Unknown settlement model')
-    if not Decimal('0') <= dec(opust) <= 1 or dec(deposit_factor) < 0:
+    if not Decimal(0) <= dec(opust) <= 1 or dec(deposit_factor) < 0:
         raise ValueError('Invalid settlement parameters')
     imp = exp = credit = Decimal(0)
     count = 0

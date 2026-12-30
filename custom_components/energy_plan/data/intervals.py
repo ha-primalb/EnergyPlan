@@ -2,6 +2,7 @@
 from datetime import datetime
 from decimal import Decimal
 
+
 def intervals(readings):
     """Return (timestamp, delta_kwh) from sorted (ISO timestamp, cumulative kWh).
 

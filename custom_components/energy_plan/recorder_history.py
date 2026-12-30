@@ -4,9 +4,9 @@ The statistic ID must measure *total household consumption*, not grid import.
 No SQL or direct Recorder database access is used.
 """
 from __future__ import annotations
-from datetime import datetime, timedelta
+
+from datetime import UTC, datetime, timedelta
 from math import isfinite
-from functools import partial
 
 
 def normalize_hourly_statistics(rows, *, unit='kWh', tz=None):
@@ -14,7 +14,6 @@ def normalize_hourly_statistics(rows, *, unit='kWh', tz=None):
 
     Reject incomplete, negative, nonfinite and duplicate hours. DST fold is preserved.
     """
-    from datetime import datetime
     result = {}
     factor = {'Wh': .001, 'kWh': 1.0, 'MWh': 1000.0}.get(unit)
     if factor is None:
@@ -28,8 +27,7 @@ def normalize_hourly_statistics(rows, *, unit='kWh', tz=None):
             value = float(change) * factor
             if not isfinite(value) or value < 0:
                 continue
-            from datetime import timezone
-            stamp = datetime.fromtimestamp(float(start), tz=timezone.utc).astimezone(tz) if tz else datetime.fromtimestamp(float(start), tz=timezone.utc)
+            stamp = datetime.fromtimestamp(float(start), tz=UTC).astimezone(tz) if tz else datetime.fromtimestamp(float(start), tz=UTC)
             stamp = stamp.replace(minute=0, second=0, microsecond=0)
             if stamp in result:
                 raise ValueError('Duplicate hourly statistic')
@@ -54,7 +52,6 @@ async def async_read_hourly_consumption(hass, statistic_id, start, end):
         return {}
     from homeassistant.components.recorder import get_instance
     from homeassistant.components.recorder.statistics import statistics_during_period
-    from homeassistant.util import dt as dt_util
 
     def _read():
         return statistics_during_period(

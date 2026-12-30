@@ -4,9 +4,9 @@ All amounts PLN. Inputs must be measured grid import/export in kWh per interval.
 This is a configurable simulation, NOT a legal/contractual invoice replica.
 """
 from __future__ import annotations
-from collections import defaultdict
-from datetime import datetime, date
-from decimal import Decimal, ROUND_HALF_UP
+
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
 PL = ZoneInfo('Europe/Warsaw')
@@ -30,10 +30,11 @@ def zone(tariff, when, holidays=frozenset()):
     try:
         from ..tariffs.validator import zone_at
     except ImportError:
-        from importlib.util import spec_from_file_location, module_from_spec
+        from importlib.util import module_from_spec, spec_from_file_location
         from pathlib import Path
         spec=spec_from_file_location("tariff_validator_for_billing",Path(__file__).resolve().parents[1]/"tariffs/validator.py")
-        mod=module_from_spec(spec);spec.loader.exec_module(mod)
+        mod=module_from_spec(spec)
+        spec.loader.exec_module(mod)
         zone_at=mod.zone_at
     # Caller-provided holiday list remains supported for external calculations.
     # Official Polish statutory holidays are included by zone_at.

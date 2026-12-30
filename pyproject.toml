@@ -1,2 +1,33 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+# EnergyPlan — lint policy (ruff >= 0.11)
+# HA integrations target Python >= 3.13; line length 120 to match codebase.
+target-version = "py313"
+line-length = 120
+exclude = ["home-assistant"]
+
+[tool.ruff.lint]
+# Core correctness + style; opinionated plugins kept off.
+select = [
+  "E",   # pycodestyle errors
+  "W",   # pycodestyle warnings
+  "F",   # pyflakes (unused imports, redefinitions, undefined names)
+  "I",   # isort
+  "B",   # flake8-bugbear
+  "UP",  # pyupgrade
+  "SIM", # simplify
+]
+ignore = [
+  "E501",   # long lines — codebase uses dense one-liners deliberately
+  "B008",   # function-call-in-default-argument (voluptuous schema style)
+  "UP042",  # replace list/set comprehensions — readability
+  "SIM108", # ternary vs if/else — style
+  "SIM102", # nested if vs and — style
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Unit tests load modules in isolation: sys.modules stubs must be set before
+# the module under test is imported (E402), and helpers stay dense.
+"tests/*" = ["E402", "E701", "E702"]

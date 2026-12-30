@@ -1,10 +1,12 @@
 """Strict, data-only tariff catalog validation and zone scheduling."""
 from __future__ import annotations
+
+import json
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo
-import json
+
 
 class TariffError(ValueError):
     pass
@@ -136,11 +138,21 @@ def load_catalog(root:Path,kind:str,on_date=None):
     return result
 
 def _easter(year):
-    a=year%19;b=year//100;c=year%100;d=b//4;e=b%4;f=(b+8)//25
-    g=(b-f+1)//3;h=(19*a+b-d-g+15)%30;i=c//4;k=c%4
-    l=(32+2*e+2*i-h-k)%7;m=(a+11*h+22*l)//451
-    month=(h+l-7*m+114)//31;day=((h+l-7*m+114)%31)+1
-    return date(year,month,day)
+    a = year % 19
+    b = year // 100
+    c = year % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    week = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * week) // 451
+    month = (h + week - 7 * m + 114) // 31
+    day = ((h + week - 7 * m + 114) % 31) + 1
+    return date(year, month, day)
 
 def is_polish_public_holiday(day:date):
     """Polish statutory holidays incl. Dec 24 from 2025; no substitutes assumed."""
@@ -191,7 +203,7 @@ def tariff_versions(root: Path, kind: str, tariff_id: str):
             raise TariffError('Unknown tariff ID: ' + tariff_id)
         versions = [validate(json.loads(path.read_text(encoding='utf-8')), kind)]
     versions.sort(key=lambda x: x['valid_from'])
-    for a, b in zip(versions, versions[1:]):
+    for a, b in zip(versions, versions[1:], strict=False):
         if a['valid_to'] >= b['valid_from']:
             raise TariffError('Overlapping tariff versions: ' + tariff_id)
     return versions

@@ -1,6 +1,7 @@
 """Unit tests for the TGE source adapter and cache parsing."""
-from pathlib import Path
 import ast
+from pathlib import Path
+
 
 def test_fetch_retries_bounded():
     text=(Path(__file__).resolve().parents[1]/'custom_components/energy_plan/tge.py').read_text()

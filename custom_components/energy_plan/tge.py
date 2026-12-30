@@ -1,11 +1,12 @@
 """Best-effort public TGE RDN Fixing I HTML adapter (not an official API)."""
 from __future__ import annotations
-from datetime import date, timedelta
-from decimal import Decimal, InvalidOperation
-from html import unescape
-from html.parser import HTMLParser
-import re
+
 import asyncio
+import re
+from datetime import timedelta
+from decimal import Decimal, InvalidOperation
+from html.parser import HTMLParser
+
 import aiohttp
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
@@ -94,7 +95,7 @@ async def fetch_fixing(hass, delivery_date):
                 response.raise_for_status()
                 html = await response.text()
             return parse_fixing(html, delivery_date)
-        except (aiohttp.ClientError, asyncio.TimeoutError, ConnectionResetError) as exc:
+        except (TimeoutError, aiohttp.ClientError, ConnectionResetError) as exc:
             last = exc
             if attempt < 1:
                 await asyncio.sleep(2 ** attempt * 2)

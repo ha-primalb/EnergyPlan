@@ -1,17 +1,35 @@
 from __future__ import annotations
-from datetime import datetime
-from zoneinfo import ZoneInfo
+
+from datetime import UTC, datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
+
 from homeassistant.components.sensor import SensorEntity
-from homeassistant.const import UnitOfEnergy
 from homeassistant.core import callback
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_change,
+)
 from homeassistant.util import dt as dt_util
-from .const import *
-from .tariffs.validator import zone_at
-from .strategy import decide, select_boost_hours, plan
+
+from .const import (
+    CONF_DISTRIBUTION,
+    CONF_DYNAMIC_MARKUP,
+    CONF_EXPORT,
+    CONF_GRID_EXPORT,
+    CONF_GRID_IMPORT,
+    CONF_IMPORT,
+    CONF_SALES,
+    CONF_SETTLEMENT,
+    CONF_VAT,
+    DEFAULT_VAT,
+    DOMAIN,
+)
 from .pv_forecast import parse_pv_forecast, parse_soc
 from .recorder_history import async_read_hourly_consumption, shift_weekly_profile
+from .strategy import decide, plan, select_boost_hours
+from .tariffs.validator import zone_at
+
 
 async def async_setup_entry(hass, entry, async_add_entities):
     entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry), TGEStatusSensor(entry), MarketChartSensor(entry), StrategySensor(entry, "status"), StrategySensor(entry, "pv"), StrategySensor(entry, "battery"), StrategySensor(entry, "heat"), StrategySensor(entry, "dhw"), HomeForecastSensor(entry), OpenMeteoPVSensor(entry, "today"), OpenMeteoPVSensor(entry, "tomorrow"), OpenMeteoPVSensor(entry, "next_24h"), OpenMeteoPVSensor(entry, "status"), StrategyScheduleSensor(entry)]
@@ -213,11 +231,11 @@ class RCEPriceSensor(BaseEnergySensor):
         self._refresh()
     @callback
     def _refresh(self):
-        from datetime import timedelta, timezone
+        from datetime import timedelta
         rce = self.hass.data[DOMAIN][self.entry.entry_id]["rce"]
         now = dt_util.now()
         if self.kind == "current":
-            stamp = now.astimezone(timezone.utc).replace(minute=(now.minute//15)*15,second=0,microsecond=0)
+            stamp = now.astimezone(UTC).replace(minute=(now.minute//15)*15,second=0,microsecond=0)
             value = rce.for_interval(stamp.isoformat())
             self._attr_extra_state_attributes = {"interval_start_utc":stamp.isoformat(), "source":"PSE API rce-pln"}
         else:
@@ -375,7 +393,7 @@ class MarketChartSensor(BaseEnergySensor):
 
     @callback
     def _refresh(self):
-        from datetime import timedelta, time
+        from datetime import time, timedelta
         data = self.hass.data[DOMAIN][self.entry.entry_id]
         today = dt_util.now().date()
         tz = ZoneInfo("Europe/Warsaw")
@@ -392,7 +410,7 @@ class MarketChartSensor(BaseEnergySensor):
                 purchase.append({"x": stamp.isoformat(), "y": round(float(value) / 1000, 6)})
         for stamp, value in data["rce"].prices.items():
             try:
-                instant = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                instant = datetime.fromisoformat(stamp)
                 local = instant.astimezone(tz)
                 if abs((local.date() - today).days) <= 1:
                     export.append({"x": local.isoformat(), "y": round(float(value) / 1000, 6)})
@@ -498,6 +516,7 @@ class HomeForecastSensor(BaseEnergySensor):
 
     async def _update(self):
         from datetime import timedelta
+
         from homeassistant.util import dt as dt_util
         source = self.config.get('strategy_home_energy_entity')
         balance_sources = {
@@ -573,6 +592,7 @@ class StrategyScheduleSensor(BaseEnergySensor):
     def _refresh(self):
         from datetime import timedelta
         from zoneinfo import ZoneInfo
+
         from .tariffs.validator import zone_at
         config = self.config
         data = self.hass.data[DOMAIN][self.entry.entry_id]
@@ -589,11 +609,13 @@ class StrategyScheduleSensor(BaseEnergySensor):
                 continue
             raw = data['tge'].cache.get(t.date().isoformat(), {}).get(str(t.hour + 1))
             if sales.get('pricing_model') == 'dynamic_fixing_i':
-                if raw is None: continue
+                if raw is None:
+                    continue
                 sale = float(raw) / 1000 + float(config.get(CONF_DYNAMIC_MARKUP, 0))
             elif sales.get('pricing_model', 'fixed') == 'fixed':
                 sale = float(sales['zones'][zone_s])
-            else: continue
+            else:
+                continue
             price = (sale + float(dist['zones'][zone_d]) + float(config.get('additional_variable_fees_net_per_kwh', 0))) * (1 + float(config.get('vat_percent', 23)) / 100)
             prices[t] = round(price, 5)
         def chosen(day, night):

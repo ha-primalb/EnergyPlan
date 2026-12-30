@@ -1,6 +1,6 @@
 """Marginal energy costs; fixed monthly fees intentionally excluded."""
-from datetime import datetime
 from .tariffs.validator import zone_at
+
 
 def interval_cost(when, tge_mwh, sales, distribution, config):
     sales_zone = zone_at(sales, when)

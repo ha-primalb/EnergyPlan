@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+
 class ProviderCatalog:
     def __init__(self, root):
         self.root = Path(root)

@@ -4,10 +4,11 @@ Inputs are verified user rates and actual seller-posted deposits. No implicit
 legal rate or historical invoice data is fabricated.
 """
 from __future__ import annotations
-from datetime import date, datetime
+
 from calendar import monthrange
-from decimal import Decimal
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
+
 from .engine import D, cents
 
 FEE_NAMES = {'quality','oze','cogeneration','capacity','transition','network_fixed',

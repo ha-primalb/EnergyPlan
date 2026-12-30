@@ -1,11 +1,13 @@
 """Strict live billing preview. Refuses demonstration rates and missing prices."""
 from __future__ import annotations
+
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from zoneinfo import ZoneInfo
+
 from .engine import D, cents, tariff_for, zone
 from .settlement import settle
-from .v05 import fee_breakdown, deposit_fifo
+from .v05 import deposit_fifo, fee_breakdown
 
 PL = ZoneInfo('Europe/Warsaw')
 

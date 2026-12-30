@@ -1,6 +1,6 @@
 """Pure, fail-closed hourly strategy planner. No device commands."""
 from __future__ import annotations
-from datetime import datetime
+
 from math import isfinite
 
 
@@ -41,16 +41,22 @@ def plan(prices, export_prices, pv_forecast, home_forecast, soc, capacity_kwh,
     for name, value in [('soc', soc), ('capacity_kwh', capacity_kwh)]:
         if value is None:
             result['missing'].append(name)
-    if not prices: result['missing'].append('purchase_prices')
-    if not pv_forecast: result['missing'].append('pv_forecast')
-    if not home_forecast: result['missing'].append('home_forecast')
-    if result['missing']: return result
+    if not prices:
+        result['missing'].append('purchase_prices')
+    if not pv_forecast:
+        result['missing'].append('pv_forecast')
+    if not home_forecast:
+        result['missing'].append('home_forecast')
+    if result['missing']:
+        return result
     try:
         soc, capacity_kwh = float(soc), float(capacity_kwh)
         if not (0 <= soc <= 100 and capacity_kwh > 0 and 0 < efficiency <= 1 and degradation >= 0 and 0 <= reserve_soc < 100):
             raise ValueError('invalid battery limits')
         common = sorted(set(prices) & set(pv_forecast) & set(home_forecast))
-        if not common: result['missing'].append('aligned_hourly_data'); return result
+        if not common:
+            result['missing'].append('aligned_hourly_data')
+            return result
         surplus = {t: max(0.0, float(pv_forecast[t]) - float(home_forecast[t])) for t in common}
         if any(not isfinite(float(prices[t])) or not isfinite(surplus[t]) for t in common):
             raise ValueError('nonfinite values')
@@ -62,7 +68,8 @@ def plan(prices, export_prices, pv_forecast, home_forecast, soc, capacity_kwh,
         # Compare delivered grid energy after round-trip losses and degradation.
         future_peak = max(float(prices[t]) for t in common)
         for t in common:
-            price = float(prices[t]); export = export_prices.get(t)
+            price = float(prices[t])
+            export = export_prices.get(t)
             grid_charge_profitable = price / efficiency + degradation < future_peak and soc < target
             battery = ('charge_pv' if surplus[t] > 0 and soc < 95 else
                        'charge_grid' if grid_charge_profitable else

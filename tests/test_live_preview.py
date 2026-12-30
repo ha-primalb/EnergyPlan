@@ -1,12 +1,16 @@
+import sys
+import types
 from pathlib import Path
-import importlib.util, sys, types
+
 import pytest
+
 root=Path(__file__).resolve().parents[1]/'custom_components/energy_plan/billing'
 # Import through a synthetic package to avoid requiring HA in core tests.
 for name in ('billing',):
     sys.modules.setdefault(name, types.ModuleType(name))
 sys.modules['billing'].__path__=[str(root)]
 from billing.live_preview import calculate_live
+
 
 def tariff(kind, rate, demo=False):
     return {'kind':kind,'name':'EXAMPLE' if demo else 'Verified sample','valid_from':'2020-01-01','valid_to':'2099-12-31','zones':{'all':str(rate)},'periods':[{'days':list(range(7)),'start':0,'end':24,'zone':'all'}]}

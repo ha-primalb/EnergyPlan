@@ -1,10 +1,41 @@
 # EnergyPlan changelog
 
-## 0.5.0-alpha.3 (2026-12-30)
+## 0.5.0-alpha.4 (2026-12-30)
+
+- P1: koordynatory TGE/RCE/Open-Meteo PV są rejestrowane w HA i odświeżają się
+  cyklicznie zamiast raz przy starcie. Implementacja weryfikowana przeciw
+  źródłowi `DataUpdateCoordinator` (HA core 2023.1–2025.6):
+  - `async_add_to_hass()` rejestruje listener `async_add_listener` — to
+    pierwszy listener startuje wewnętrzny poller koordynatora
+    (`update_interval` 30 min / 30 min / 1 h); jednorazowy `async_refresh()`
+    pozostaje w `async_setup_entry`, więc nie ma podwójnego pierwszego pobrania.
+  - Listener `_keep_polling()` przyjmuje **zero argumentów** — HA wywołuje
+    update callbacks jako `update_callback()` bez parametrów; poprzednia
+    sygnatura `(self, coordinator)` rzucałaby `TypeError` przy każdym
+    odświeżeniu z danymi.
+  - `async_shutdown()` najpierw zapisuje cache `Store` (TGE/RCE), odłącza
+    listener, a na końcu wywołuje `super().async_shutdown()` — bez tego
+    `_shutdown_requested` nigdy by nie wstawił, a wewnętrzny timer i
+    debouncer pollera nie zostałyby odwołane. Metoda jest idempotentna,
+    bo HA wywołuje ją drugi raz przez `config_entry.async_on_unload`
+    zarejestrowany automatycznie w `DataUpdateCoordinator.__init__`.
+  - `async_unload_entry` wywołuje `async_shutdown()` wszystkich trzech
+    koordynatorów przed `journal.async_stop()` (journal trzyma listenery
+    na koordynatorach).
+- Quality: `ruff check` (E/W/F/I/B/UP/SIM, policy w `pyproject.toml`)
+  0 błędów; `pytest` 50 testów, w tym 4 nowe testy regresji
+  [`tests/test_coordinator_lifecycle.py`](tests/test_coordinator_lifecycle.py)
+  (AST) zamrażające kontrakt: sygnatura `_keep_polling()`,
+  `super().async_shutdown()`, rejestracja listenera i kolejność teardownu w
+  `__init__.py`; `validate_tariffs.py` 7 sales + 5 distribution.
+
+## 0.5.0-alpha.3 (2026-12-30, wycofany — setup entries nie startował)
 
 - P1: koordynatory TGE/RCE/Open-Meteo PV są rejestrowane w HA (`async_add_to_hass`)
   — ceny, RCE i prognoza PV odświeżają się cyklicznie zamiast raz przy starcie;
   `async_unload_entry` wywołuje `async_shutdown` koordynatorów (zapis cache) przed stopem journala.
+  **Uwaga:** ta wersja wywoływała metody, których `DataUpdateCoordinator` nie
+  posiada — zamknięta przez 0.5.0-alpha.4.
 - P1: kanoniczne klucze konfiguracyjne (`settlement_model`, `net_metering_ratio`,
   `grid_import_energy_sensor`/`grid_export_energy_sensor`, `dynamic_markup_net_per_kwh`,
   `dynamic_max_weighted_cap_net_per_kwh`) z fallbackiem na stare klucze legacy;

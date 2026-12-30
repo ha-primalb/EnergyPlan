@@ -2,10 +2,12 @@
 
 This is a panel-plane irradiance approximation, not a panel-plane PV model.
 """
+import logging
 from datetime import timedelta
 from zoneinfo import ZoneInfo
-import logging
+
 import aiohttp
+from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -21,7 +23,7 @@ def estimate_hourly(payload, kwp, performance_ratio=0.80):
         raise ValueError('Open-Meteo hourly radiation data incomplete')
     from datetime import datetime
     result = {}
-    for stamp, value in zip(times, irradiance):
+    for stamp, value in zip(times, irradiance, strict=False):
         hour = datetime.fromisoformat(stamp).replace(tzinfo=PL)
         if value is None or float(value) < 0:
             continue
@@ -36,6 +38,29 @@ class OpenMeteoPVCoordinator(DataUpdateCoordinator):
         self.last_success = None
         self.last_error = None
         self.cached = {}
+        self._listener_unsub = None
+
+    async def async_add_to_hass(self):
+        # DataUpdateCoordinator has no async_add_to_hass of its own: registering a
+        # listener is what starts the periodic poll loop (the initial refresh is
+        # already done by __init__.py).
+        self._listener_unsub = self.async_add_listener(self._keep_polling, None)
+
+    @callback
+    def _keep_polling(self):
+        # The listener body is intentionally empty; its presence drives the poller.
+        # HA invokes update listeners with no arguments, so this must take none.
+        pass
+
+    async def async_shutdown(self):
+        if self._listener_unsub is not None:
+            self._listener_unsub()
+            self._listener_unsub = None
+        # Base cleanup: sets _shutdown_requested, cancels the internal refresh
+        # timer and shuts down the debouncer so no further polling happens.
+        # Idempotent: also called again by HA via the config_entry on_unload that
+        # DataUpdateCoordinator.__init__ registers automatically.
+        await super().async_shutdown()
 
     async def _async_update_data(self):
         config = {**self.entry.data, **self.entry.options}

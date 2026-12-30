@@ -1,7 +1,8 @@
 """Run: python validate_tariffs.py"""
-from pathlib import Path
 import importlib.util
 import sys
+from pathlib import Path
+
 path = Path(__file__).parent / 'custom_components/energy_plan/tariffs/validator.py'
 spec = importlib.util.spec_from_file_location('tariff_validator', path)
 module = importlib.util.module_from_spec(spec)

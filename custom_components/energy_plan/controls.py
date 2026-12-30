@@ -1,8 +1,8 @@
 """Native Home Assistant entities for EnergyPlan dashboard navigation."""
-from datetime import date
-from homeassistant.components.select import SelectEntity
 from homeassistant.components.button import ButtonEntity
+from homeassistant.components.select import SelectEntity
 from homeassistant.util import dt as dt_util
+
 from .const import DOMAIN
 
 

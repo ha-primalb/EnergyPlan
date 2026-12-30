@@ -1,12 +1,12 @@
 """Official PSE RCE 15-minute price feed; timestamps keyed by UTC interval start."""
 from __future__ import annotations
-from datetime import datetime, timedelta, timezone, date
+
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 URL = 'https://api.raporty.pse.pl/api/rce-pln'
-UTC = timezone.utc
-
 def parse_page(payload, business_date):
     if not isinstance(payload, dict) or not isinstance(payload.get('value'), list):
         raise ValueError('Invalid PSE API response')

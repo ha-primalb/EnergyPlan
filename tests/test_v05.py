@@ -1,9 +1,12 @@
+import sys
+import types
 from pathlib import Path
-import sys,types
+
 root=Path(__file__).resolve().parents[1]/'custom_components/energy_plan/billing'
 sys.modules.setdefault('billing',types.ModuleType('billing'))
 sys.modules['billing'].__path__=[str(root)]
-from billing.v05 import deposit_fifo,fee_breakdown,compare_invoice
+from billing.v05 import compare_invoice, deposit_fifo, fee_breakdown
+
 
 def test_fifo():
     x=deposit_fifo([{'posted_on':'2026-01-01','amount_pln':'10'}, {'posted_on':'2026-02-01','amount_pln':'20'}],'2026-03-01','15')

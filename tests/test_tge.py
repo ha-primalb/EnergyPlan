@@ -1,11 +1,15 @@
-from pathlib import Path
 import importlib.util
 from datetime import date
+from pathlib import Path
+
 import pytest
+
 path = Path(__file__).resolve().parents[1] / 'custom_components/energy_plan/tge.py'
 spec = importlib.util.spec_from_file_location('tge', path)
 # homeassistant is not installed in isolated unit-test runner; test parser source by loading with stub
-import sys, types
+import sys
+import types
+
 for name in ('homeassistant', 'homeassistant.helpers', 'homeassistant.helpers.aiohttp_client'):
     sys.modules.setdefault(name, types.ModuleType(name))
 sys.modules['homeassistant.helpers.aiohttp_client'].async_get_clientsession = lambda hass: None

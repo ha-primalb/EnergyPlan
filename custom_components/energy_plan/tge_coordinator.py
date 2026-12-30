@@ -1,10 +1,13 @@
 """TGE Fixing I coordinator with cached days and optional HA sensor fallback."""
-from datetime import datetime, timedelta, date
-from zoneinfo import ZoneInfo
 import logging
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from homeassistant.core import callback
 from homeassistant.helpers.storage import Store
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
+
 from .tge import fetch_fixing
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,7 +37,7 @@ def parse_ha_prices(state, delivery_date):
         if not isinstance(item, dict) or 'time' not in item or 'price' not in item:
             return None
         try:
-            timestamp = datetime.fromisoformat(str(item['time']).replace('Z', '+00:00'))
+            timestamp = datetime.fromisoformat(str(item['time']))
             if timestamp.tzinfo is None:
                 return None
             local = timestamp.astimezone(PL)
@@ -63,6 +66,7 @@ class TGECoordinator(DataUpdateCoordinator):
         self.failed_attempts = {}
         self.backfill_batch_size = 3
         self.last_success = None
+        self._listener_unsub = None
 
     async def async_start(self):
         saved = await self.store.async_load() or {}
@@ -71,6 +75,30 @@ class TGECoordinator(DataUpdateCoordinator):
         self.failed_attempts = saved.get('failed_attempts', {})
         self.last_success = saved.get('last_success')
         await self.async_refresh()
+
+    async def async_add_to_hass(self):
+        # DataUpdateCoordinator has no async_add_to_hass of its own: registering a
+        # listener is what starts the periodic poll loop (async_start only loads the
+        # Store and performs the one-shot first refresh).
+        self._listener_unsub = self.async_add_listener(self._keep_polling, None)
+
+    @callback
+    def _keep_polling(self):
+        # The listener body is intentionally empty; its presence drives the poller.
+        # HA invokes update listeners with no arguments, so this must take none.
+        pass
+
+    async def async_shutdown(self):
+        # Persist the freshest cache before the entry disappears from hass.data.
+        # Idempotent: also called again by HA via the config_entry on_unload that
+        # DataUpdateCoordinator.__init__ registers automatically.
+        await self.store.async_save({'cache': self.cache, 'sources': self.sources, 'failed_attempts': self.failed_attempts, 'last_success': self.last_success})
+        if self._listener_unsub is not None:
+            self._listener_unsub()
+            self._listener_unsub = None
+        # Base cleanup: sets _shutdown_requested, cancels the internal refresh
+        # timer and shuts down the debouncer so no further polling happens.
+        await super().async_shutdown()
 
     async def _async_update_data(self):
         today = dt_util.now().astimezone(PL).date()

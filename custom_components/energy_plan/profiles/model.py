@@ -1,6 +1,7 @@
 """Billing profiles are independent of source data and sensors."""
 from dataclasses import dataclass
 
+
 @dataclass(frozen=True)
 class BillingProfile:
     profile_id: str

@@ -1,6 +1,7 @@
-from pathlib import Path
 import importlib.util
 import json
+from pathlib import Path
+
 import pytest
 
 path = Path(__file__).resolve().parents[1] / 'custom_components/energy_plan/tariffs/validator.py'

@@ -1,5 +1,7 @@
-from datetime import date, timedelta
+from datetime import date
+
 from test_tge import mod
+
 fixing_url = mod.fixing_url
 parse_fixing = mod.parse_fixing
 
