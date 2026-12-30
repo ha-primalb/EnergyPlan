@@ -9,7 +9,8 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.util import dt as dt_util
 from .const import *
 from .tariffs.validator import zone_at
-from .strategy import decide, select_boost_hours
+from .strategy import decide, select_boost_hours, plan
+from .pv_forecast import parse_pv_forecast, parse_soc
 from .recorder_history import async_read_hourly_consumption, shift_weekly_profile
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -516,6 +517,11 @@ class StrategyScheduleSensor(BaseEnergySensor):
         await super().async_added_to_hass()
         data = self.hass.data[DOMAIN][self.entry.entry_id]
         self.async_on_remove(data['tge'].async_add_listener(self._refresh))
+        inputs = [self.config.get('strategy_soc_entity'), self.config.get('strategy_pv_forecast_entity'),
+                  'sensor.energyplan_forecast_home_consumption']
+        inputs = [entity for entity in inputs if entity]
+        if inputs:
+            self.async_on_remove(async_track_state_change_event(self.hass, inputs, self._inputs_changed))
         self.async_on_remove(async_track_time_change(self.hass, self._tick, minute=0, second=0))
         self._refresh()
 
@@ -524,8 +530,13 @@ class StrategyScheduleSensor(BaseEnergySensor):
         self._refresh()
 
     @callback
+    def _inputs_changed(self, event):
+        self._refresh()
+
+    @callback
     def _refresh(self):
         from datetime import timedelta
+        from zoneinfo import ZoneInfo
         from .tariffs.validator import zone_at
         config = self.config
         data = self.hass.data[DOMAIN][self.entry.entry_id]
@@ -559,12 +570,48 @@ class StrategyScheduleSensor(BaseEnergySensor):
         dhw = chosen(int(config.get('strategy_dhw_day_hours', 1)), int(config.get('strategy_dhw_night_hours', 1)))
         heat = chosen(int(config.get('strategy_heat_day_hours', 2)), int(config.get('strategy_heat_night_hours', 2)))
         schedule = [{'x': t.isoformat(), 'price': p, 'dhw': int(t in dhw), 'heat': int(t in heat)} for t,p in sorted(prices.items())]
+        # Read SOC and timestamped hourly PV production; missing values remain missing.
+        soc_entity = config.get('strategy_soc_entity')
+        pv_entity = config.get('strategy_pv_forecast_entity')
+        soc = parse_soc(self.hass.states.get(soc_entity)) if soc_entity else None
+        pv_state = self.hass.states.get(pv_entity) if pv_entity else None
+        tz = ZoneInfo(self.hass.config.time_zone)
+        pv_forecast = parse_pv_forecast(pv_state.attributes, local_tz=tz) if pv_state else {}
+        home_state = self.hass.states.get('sensor.energyplan_forecast_home_consumption')
+        home_forecast = {}
+        if home_state:
+            for item in home_state.attributes.get('points', []):
+                try:
+                    hour = datetime.fromisoformat(item['x']).astimezone(tz)
+                    home_forecast[hour] = float(item['y'])
+                except (KeyError, TypeError, ValueError):
+                    continue
+        forecast_plan = plan(prices, {}, pv_forecast, home_forecast, soc,
+            float(config.get('strategy_battery_capacity_kwh', 15)),
+            efficiency=float(config.get('battery_roundtrip_efficiency', 0.9)),
+            degradation=float(config.get('battery_degradation_pln_kwh', 0.15)),
+            dhw_day=int(config.get('strategy_dhw_day_hours', 1)),
+            dhw_night=int(config.get('strategy_dhw_night_hours', 1)),
+            heat_day=int(config.get('strategy_heat_day_hours', 2)),
+            heat_night=int(config.get('strategy_heat_night_hours', 2)))
+        current = forecast_plan.get('hours', {}).get(now.isoformat(), {})
         self._attr_native_value = 'advisory' if prices else 'waiting_for_prices'
         self._attr_extra_state_attributes = {
             'sales_tariff': config.get('sales_tariff'), 'distribution_tariff': config.get('distribution_tariff'),
             'sales_tariff_name': sales.get('name') if sales else None,
             'distribution_tariff_name': dist.get('name') if dist else None,
             'pricing_basis': 'TGE Fixing I + sales markup + selected distribution tariff + variable fees + VAT' if sales and sales.get('pricing_model') == 'dynamic_fixing_i' else 'Configured fixed sales + selected distribution tariff + VAT',
+            'soc_percent': soc, 'pv_forecast_source': pv_entity,
+            'pv_forecast_coverage': len(pv_forecast),
+            'home_forecast_coverage': len(home_forecast),
+            'planner_status': forecast_plan.get('status'),
+            'planner_missing': forecast_plan.get('missing', []),
+            'target_soc_percent': forecast_plan.get('target_soc'),
+            'battery_recommendation': current.get('battery', 'hold'),
+            'pv_recommendation': current.get('pv', 'hold'),
+            'battery_plan': [{'x': x, 'action': row['battery'], 'pv': row['pv'],
+                              'surplus_kwh': row['forecast_surplus_kwh']}
+                             for x, row in forecast_plan.get('hours', {}).items()],
             'schedule': schedule, 'dhw_hours': [t.isoformat() for t in sorted(dhw)],
             'heat_hours': [t.isoformat() for t in sorted(heat)],
             'automation_allowed': False,
