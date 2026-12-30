@@ -61,9 +61,17 @@ class PriceSensor(BaseEnergySensor):
         super().__init__(entry, f"price_{kind}")
         self.kind = kind
         self._attr_name = {"sales":"Sales price gross", "distribution":"Distribution price gross", "total":"Combined price gross"}[kind]
+    def _sales_is_dynamic(self):
+        catalogs = self.hass.data.get(DOMAIN, {}).get(self.entry.entry_id, {})
+        tariff = catalogs.get("sales", {}).get(self.config.get(CONF_SALES))
+        return bool(tariff) and tariff.get("pricing_model") == "dynamic_fixing_i"
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
         self.async_on_remove(async_track_time_change(self.hass, self._tick, minute=0, second=0))
+        # Dynamic sales track the TGE feed; refresh when new fixing data arrives.
+        if self._sales_is_dynamic():
+            coordinator = self.hass.data[DOMAIN][self.entry.entry_id]["tge"]
+            self.async_on_remove(coordinator.async_add_listener(self._tick))
         self._refresh()
     @callback
     def _tick(self, now):
@@ -75,6 +83,7 @@ class PriceSensor(BaseEnergySensor):
         when = dt_util.now()
         values = []
         zones = {}
+        dynamic_net = None
         for kind, key in (("sales", CONF_SALES), ("distribution", CONF_DISTRIBUTION)):
             catalog = catalogs[kind]
             tariff = catalog.get(config.get(key)) or next(iter(catalog.values()), None)
@@ -86,12 +95,28 @@ class PriceSensor(BaseEnergySensor):
                 self._attr_native_value = None
                 return
             zones[kind] = zone
-            values.append(Decimal(str(tariff["zones"][zone])))
+            if tariff.get("pricing_model") == "dynamic_fixing_i":
+                # Exchange price of the current local hour + contract markup.
+                # Missing TGE data stays missing (never zero substitution).
+                tge = catalogs.get("tge")
+                raw = tge.cache.get(when.date().isoformat(), {}).get(str(when.hour + 1)) if tge else None
+                if raw is None:
+                    self._attr_native_value = None
+                    return
+                dynamic_net = round(float(raw) / 1000 + float(config.get(CONF_DYNAMIC_MARKUP, 0) or 0), 6)
+                values.append(Decimal(str(dynamic_net)))
+            else:
+                values.append(Decimal(str(tariff["zones"][zone])))
         vat = Decimal(str(config.get(CONF_VAT, DEFAULT_VAT)))
         factor = 1 + vat / 100
         price = {"sales": values[0], "distribution": values[1], "total": sum(values)}[self.kind]
+        attrs = {"sales_zone": zones["sales"], "distribution_zone": zones["distribution"],
+                 "scope": "variable energy rates only; not invoice total", "vat_percent": float(vat)}
+        if dynamic_net is not None:
+            attrs["sales_price_net_pln_kwh"] = dynamic_net
+            attrs["sales_pricing_model"] = "dynamic_fixing_i"
         self._attr_native_value = float((price * factor).quantize(Decimal("0.00001")))
-        self._attr_extra_state_attributes = {"sales_zone": zones["sales"], "distribution_zone": zones["distribution"], "scope": "variable energy rates only; not invoice total", "vat_percent": float(vat)}
+        self._attr_extra_state_attributes = attrs
 
 class SourceSensor(BaseEnergySensor):
     _attr_icon = "mdi:check-network-outline"
