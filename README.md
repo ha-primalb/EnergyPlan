@@ -4,7 +4,7 @@ Custom integration for Home Assistant. Separate sales and distribution tariff ca
 
 ## Wersja
 
-Aktualna wersja: **0.5.0-alpha.6** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
+Aktualna wersja: **0.5.0-alpha.7** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
 Pełny changelog: [`RELEASE_NOTES_INTEGRATED.md`](RELEASE_NOTES_INTEGRATED.md).
 
 Custom integration for Home Assistant. Separate sales and distribution tariff catalogs, strict JSON validation, current **illustrative** gross variable prices, and basic HA sensor availability checks.
@@ -137,9 +137,35 @@ See [RELEASE_v0.5.md](RELEASE_v0.5.md). Adds versioned fee components to live in
 
 Adds a fail-closed **economic decision for tomorrow** — charge from the grid vs sell the PV surplus. New pure, HA-independent helpers in [`strategy.py`](custom_components/energy_plan/strategy.py): `effective_capped_price()` (MAX monthly cap as a consumption-weighted effective price) and `economic_decision()` (compares grid-charge cost `price/η + degradation` against the peak discharge value and the RCE export value). The strategy schedule sensor now exposes tomorrow's prices, average RCE export value, the MAX cap, and the full verdict in the `economic` attribute, and listens to the RCE coordinator. The strategy sensor mirrors the schedule sensor's single source of truth instead of a divergent stub, and the household-demand forecast is computed from the 5-counter energy balance with a single-statistic fallback. Recorder reads now also accept the underlying entity (auto-statistic `.total/.energy/.sum`). Companion dashboard: [`dashboards/energyplan_lovelace_strategia_v6.yaml`](dashboards/energyplan_lovelace_strategia_v6.yaml). Verdicts remain **advisory only** — no device control.
 
+## v0.5.0-alpha.7: balance paths read Recorder DB directly
+
+A field deployment on an HA build with **no** `get_history()` and **no**
+module-level `async_get_significant_states` proved that the history
+component's public API is not stable enough to depend on. Both balance
+paths of [`HomeForecastSensor`](custom_components/energy_plan/sensor.py)
+(measured-today and the previous-week forecast) now read counter state
+rows directly from the Recorder (`get_instance()` →
+`async_async_session()` → `States` model, stable since HA 2021), grouped
+per entity and normalized by `parse_history_states()`. Long-term
+statistics remain only as a fallback for the single
+`strategy_home_energy_entity` configuration. `hourly_from_samples()`
+accepts one or five cumulative counters, and a new `forecast_reason`
+attribute names any empty forecast cause the same way `measured_reason`
+does. 76 tests, ruff clean.
+
 ## v0.5.0-alpha.6: field-reported forecast failures repaired
 
-Three production failures surfaced through the new `reason` / `measured_reason` attributes of [`HomeForecastSensor`](custom_components/energy_plan/sensor.py) and were fixed: (1) `statistics_during_period()` is now invoked by mirroring the live signature (`_statistic_tail_kwargs()`), because HA releases disagree on the required tail arguments (`units`/`types` vs `units`/`statistic_types`); (2) the measured-balance path now uses the stable public `async_get_significant_states` API (with signature-reflected `end_time`) and a tolerant row normalizer `parse_history_states()`; (3) a `None` statistics payload is read as "no data" instead of crashing. A statistics-path failure no longer wipes the independently computed measured balance.
+Three production failures surfaced through the new `reason` /
+`measured_reason` attributes of [`HomeForecastSensor`](custom_components/energy_plan/sensor.py)
+and were fixed: (1) `statistics_during_period()` is now invoked by
+mirroring the live signature (`_statistic_tail_kwargs()`), because HA
+releases disagree on the required tail arguments (`units`/`types` vs
+`units`/`statistic_types`); (2) the measured-balance path moved to the
+public history API and a tolerant row normalizer `parse_history_states()`
+(the stable public call was not available on the field build, so alpha.7
+switched both balance paths to the Recorder DB); (3) a `None` statistics
+payload is read as "no data" instead of crashing. A statistics-path
+failure no longer wipes the independently computed measured balance.
 
 ## Przykładowy dashboard Lovelace
 
@@ -151,7 +177,7 @@ Zobacz [RENAME_NOTES.md](RENAME_NOTES.md). Zmiana domeny HA wymaga ponownej konf
 
 ## Wersja
 
-Aktualna wersja: **0.5.0-alpha.6** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
+Aktualna wersja: **0.5.0-alpha.7** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
 Pełny changelog: [`RELEASE_NOTES_INTEGRATED.md`](RELEASE_NOTES_INTEGRATED.md).
 
 ## Audyt i dokumentacja

@@ -1,5 +1,36 @@
 # EnergyPlan changelog
 
+## 0.5.0-alpha.7 (2026-12-31)
+
+Kontynuacja napraw pól — po wdrożeniu alpha.6 z sensora wrócił błąd
+`measured_reason: history: ImportError: cannot import name
+'async_get_significant_states' from 'homeassistant.components.history'`:
+w buildzie HA użytkownika **nie ma ani** `get_history()`, **ani**
+modułowej funkcji `async_get_significant_states`. Dlatego oba szlaki
+bilansu (zmierzone dziś i prognoza) czytywają stany liczników
+**bezpośrednio z bazy Recordera** (`get_instance()` +
+`async_async_session()` + model `States` — API stabilne od HA 2021.x):
+
+- Nowe w [`HomeForecastSensor`](custom_components/energy_plan/sensor.py):
+  - `_read_counter_states()` — wiersze `states` dla okna czasu i listy
+    encji, grupowane po `entity_id`; błąd rzuca dalej do diagnostyki.
+  - `_counter_samples()` — próbkowanie kumulatywne (kotwiczona strefa
+    HA, bufor 1h przed oknem jako baza interpolacji), zwraca
+    `(samples, reading_counts, reason)`.
+  - `_measured_today()` i szlak prognozy bilansu używają teraz tego
+    samego odczytu DB — **bez** `async_get_history` i **bez**
+    `statistics_during_period` (statystyki zostają wyłącznie jako
+    fallback dla pojedynczej encji `strategy_home_energy_entity`).
+- [`energy_balance.py`](custom_components/energy_plan/energy_balance.py):
+  `hourly_from_samples()` przyjmuje **1 lub 5** liczników — pojedyncza
+  kumulatywna encja (np. zaindeksowana statystyka) daje własne
+  godzinowe przyrosty (ujemne odrzucane).
+- Nowy atrybut `forecast_reason` — nazwuje przyczynę pustej linii
+  prognozy (np. `no readings: pv=sensor.…`, `balance empty; fallback to
+  sensor.…`), podobnie jak `measured_reason`.
+- Quality: `pytest` 76 testów (nowe: pojedynczy licznik w
+  `hourly_from_samples`); `ruff check` 0 błędów.
+
 ## 0.5.0-alpha.6 (2026-12-31)
 
 Poprawki pól (diagnozowane po atrybutach `reason`/`measured_reason`
@@ -9,10 +40,11 @@ sensora `sensor.energyplan_forecast_home_consumption`):
   arguments: 'units' and 'types'` — wywołanie odbite w locie od sygnatury
   (patrz [`recorder_history.py`](custom_components/energy_plan/recorder_history.py)).
 - `measured_reason: history: ImportError: cannot import name
-  'async_get_history'` — ścieżka historii stanów używa teraz publicznej
-  `async_get_significant_states` (`get_history()` + fallback modułowy,
-  odbicie opcjonalnego `end_time`); wiersze normalizuje
-  `parse_history_states()`.
+  'async_get_history'` — pierwsza próba przeszła na publiczną
+  `async_get_significant_states`; w alpha.7 okazywało się, że w buildzie
+  pola nie ma jej ani w formie modułowej, ani metody, więc szlaki bilansu
+  odczytują stany liczników bezpośrednio z bazy Recordera (patrz alpha.7);
+  wiersze normalizuje `parse_history_states()`.
 - `reason: 'NoneType' object is not iterable` — brak statystyki (wartość
   `None` z `statistics_during_period`) nie jest już błędem; czytany jako
   „brak danych".

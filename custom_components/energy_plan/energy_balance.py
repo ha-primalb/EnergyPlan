@@ -78,18 +78,19 @@ def parse_history_states(state_by_entity, *, tz=None):
 def hourly_from_samples(samples, start, end):
     """Hourly consumption from cumulative counter state samples.
 
-    samples maps the five counter keys to lists of (aware datetime, cumulative
-    kWh) readings sorted ascending; start and end (aware datetimes) bound the
+    samples maps counter keys to lists of (aware datetime, cumulative kWh)
+    readings sorted ascending; start and end (aware datetimes) bound the
     window. Each returned hour H is the consumption of [H, H+1) and is keyed
     by H, matching the weekly-profile convention. Counters are linearly
     interpolated at hour boundaries and never extrapolated, so a counter
-    without a reading inside the needed span yields no hours. Falls through
-    to calculate_hourly_home, so the same plausibility rules (negative
-    deltas, gaps) apply.
+    without a reading inside the needed span yields no hours. The full
+    five-counter balance (import/export/pv/charge/discharge) falls through
+    to calculate_hourly_home; a single key (e.g. a demand statistic series)
+    yields its hourly values directly, with negative deltas dropped.
     """
     from datetime import timedelta
 
-    if len(samples) != 5:
+    if len(samples) not in (1, 5):
         return {}
     hours = []
     hour = start
@@ -126,5 +127,8 @@ def hourly_from_samples(samples, start, end):
         deltas[key] = vals
     if any(not vals for vals in deltas.values()):
         return {}
+    if len(deltas) == 1:
+        (vals,) = deltas.values()
+        return {hour: max(0.0, value) for hour, value in vals.items() if value >= -0.02}
     return calculate_hourly_home(deltas['import'], deltas['export'], deltas['pv'],
                                  deltas['charge'], deltas['discharge'])

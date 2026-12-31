@@ -7,6 +7,7 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 calculate_hourly_home = module.calculate_hourly_home
 hourly_from_samples = module.hourly_from_samples
+parse_history_states = module.parse_history_states
 
 def test_complete_balance():
     result = calculate_hourly_home({1: .5}, {1: 1}, {1: 3}, {1: 1}, {1: .5})
@@ -56,6 +57,17 @@ def test_hourly_from_samples_missing_counter():
                'discharge': [(t0, 0.0), (t0 + timedelta(hours=1), 0.0)]}
     assert hourly_from_samples(samples, t0, t0 + timedelta(hours=1)) == {}
     assert hourly_from_samples({}, t0, t0 + timedelta(hours=1)) == {}
+
+
+def test_hourly_from_samples_single_counter():
+    tz = UTC
+    t0 = datetime(2026, 1, 1, tzinfo=tz)
+    # A single cumulative demand counter (e.g. a statistic-backed entity)
+    # yields its own hourly deltas; negative deltas are dropped.
+    samples = {'home': [(t0, 0.0), (t0 + timedelta(hours=1), 1.5), (t0 + timedelta(hours=2), 1.0),
+                        (t0 + timedelta(hours=3), 4.0)]}
+    result = hourly_from_samples(samples, t0, t0 + timedelta(hours=3))
+    assert result == {t0: 1.5, t0 + timedelta(hours=2): 3.0}
 
 
 class _Row:

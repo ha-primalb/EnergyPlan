@@ -591,6 +591,80 @@ class HomeForecastSensor(BaseEnergySensor):
     def _tick(self, now):
         self.hass.async_create_task(self._update())
 
+    async def _read_counter_states(self, entity_ids, start, end=None):
+        """Counter state-change rows from the Recorder DB for a window.
+
+        Reads `states_changes` directly instead of going through the
+        history component, whose public API has moved between releases
+        (the `History` instance, a module-level function, or neither —
+        the field error `cannot import name 'async_get_significant_states'`
+        was observed on a build with none of them). `get_instance()` +
+        `async_async_session()` + the `StateChanges` model have been
+        stable since HA 2021. `states` alone only keeps the latest state
+        per entity — enough for today but not for the previous 48h;
+        `states_changes` holds the full history, which is what HA's own
+        history component reads. The recorder stores naive local-time
+        datetimes, so aware window bounds are converted with `dt_util`
+        before the query (and `parse_history_states` re-anchors the row
+        stamps with the same time zone). Returns rows grouped by entity
+        id; raises on failure so the caller can report the exact error.
+        """
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.models import StateChanges
+        from sqlalchemy import select
+
+        def to_naive_local(stamp):
+            return stamp.astimezone(dt_util.get_default_time_zone()).replace(tzinfo=None)
+
+        clauses = [
+            StateChanges.entity_id.in_(entity_ids),
+            StateChanges.last_updated >= to_naive_local(start),
+        ]
+        if end is not None:
+            clauses.append(StateChanges.last_updated <= to_naive_local(end))
+        async with get_instance(self.hass).async_async_session() as session:
+            result = await session.execute(
+                select(StateChanges).where(*clauses).order_by(StateChanges.last_updated))
+            raw_rows = result.scalars().all()
+        state_by_entity: dict = {}
+        for row in raw_rows:
+            state_by_entity.setdefault(row.entity_id, []).append(row)
+        return state_by_entity
+
+    async def _counter_samples(self, balance_sources, window_start, window_end, buffer_before=0):
+        """Aware local-time cumulative kWh samples per counter key.
+
+        window_start/window_end (aware) bound the hours to compute;
+        one extra hour of readings before window_start is always pulled
+        so the first hour has an interpolation baseline. Recorder rows
+        carry naive local-time timestamps; they are anchored to HA's
+        time zone so downstream window math stays valid. Returns
+        (samples, reading_counts, reason); reason names the exact
+        failure so an empty result is diagnosable from attributes.
+        """
+        from datetime import timedelta
+
+        from .energy_balance import parse_history_states
+        start = window_start - timedelta(hours=buffer_before + 1)
+        try:
+            state_by_entity = await self._read_counter_states(list(balance_sources.values()), start, window_end)
+        except Exception as exc:
+            return {}, {}, f'history: {exc.__class__.__name__}: {exc}'
+        parsed = parse_history_states(state_by_entity, tz=dt_util.get_default_time_zone())
+        samples = {}
+        counts = {}
+        problems = []
+        for key, entity_id in balance_sources.items():
+            points = parsed.get(entity_id, [])
+            counts[key] = len(points)
+            if points:
+                samples[key] = points
+            else:
+                problems.append(f'{key}={entity_id}')
+        if problems:
+            return samples, counts, 'no readings: ' + ', '.join(problems)
+        return samples, counts, None
+
     async def _measured_today(self, balance_sources, now):
         """Measured hourly balance since midnight from counter state history.
 
@@ -600,50 +674,15 @@ class HomeForecastSensor(BaseEnergySensor):
         readings are left out instead of invented. reason names the exact
         failure so an empty chart is diagnosable from the sensor attributes.
         """
-        from datetime import timedelta
-
-        from .energy_balance import hourly_from_samples, parse_history_states
+        from .energy_balance import hourly_from_samples
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        start = midnight - timedelta(hours=1)
-        entity_ids = list(balance_sources.values())
-        try:
-            # Newer HA exposes the call on the History instance; older builds
-            # only have the module-level function. Signature reflection keeps
-            # the optional end_time out on releases without it.
-            import inspect
-
-            from homeassistant.components.history import get_history
-
-            fetch = get_history(self.hass).async_get_significant_states
-            kwargs = {'entity_ids': entity_ids}
-            if 'end_time' in inspect.signature(fetch).parameters:
-                kwargs['end_time'] = dt_util.now()
-            state_by_entity = await fetch(start, **kwargs)
-        except Exception:
-            try:
-                from homeassistant.components.history import async_get_significant_states
-
-                state_by_entity = await async_get_significant_states(self.hass, start, entity_ids=entity_ids)
-            except Exception as exc:
-                return [], {}, f'history: {exc.__class__.__name__}: {exc}'
-        samples = {}
-        counts = {}
-        problems = []
-        # Recorder rows carry naive local-time timestamps; anchor them to HA's
-        # time zone so downstream window math (aware datetimes) stays valid.
-        parsed = parse_history_states(state_by_entity, tz=dt_util.get_default_time_zone())
-        for key, entity_id in balance_sources.items():
-            points = parsed.get(entity_id, [])
-            counts[key] = len(points)
-            if points:
-                samples[key] = points
-            else:
-                problems.append(f'{key}={entity_id}')
-        if problems:
-            return [], counts, 'no readings: ' + ', '.join(problems)
+        samples, counts, reason = await self._counter_samples(balance_sources, midnight, now)
+        if reason and not samples:
+            return [], counts, reason
         measured = hourly_from_samples(samples, midnight, now)
         points_out = [{'x': t.isoformat(), 'y': round(value, 4)} for t, value in sorted(measured.items())]
-        reason = None if points_out else f'readings ok ({sum(counts.values())}) but no complete hours'
+        if not points_out:
+            reason = reason or f'readings ok ({sum(counts.values())}) but no complete hours'
         return points_out, counts, reason
 
     async def _update(self):
@@ -676,34 +715,41 @@ class HomeForecastSensor(BaseEnergySensor):
         try:
             begin = target[0] - timedelta(days=7)
             finish = target[-1] - timedelta(days=7) + timedelta(hours=1)
-            series = {}
             if use_balance:
-                # Five counters are the primary demand model; a single statistic
-                # is the fallback when the full balance cannot be configured.
-                from .energy_balance import calculate_hourly_home
-                series = {key: await async_read_hourly_consumption(self.hass, entity_id, begin, finish)
-                          for key, entity_id in balance_sources.items()}
-                history = calculate_hourly_home(series['import'], series['export'], series['pv'],
-                                                series['charge'], series['discharge'])
-                # A counter whose long-term statistics are disabled returns an
-                # empty series and breaks the balance; use the single statistic
-                # if one is configured instead of going empty.
+                # Five counters are the primary demand model, read from the
+                # Recorder state history (works without long-term statistics);
+                # a single statistic is the fallback when the balance is empty.
+                from .energy_balance import hourly_from_samples
+                samples, counter_counts, counter_reason = await self._counter_samples(
+                    balance_sources, begin, finish)
+                history = hourly_from_samples(samples, begin, finish)
+                if counter_reason:
+                    forecast_reason = counter_reason
+                else:
+                    forecast_reason = None
+                # A counter without enough readings breaks the balance; use
+                # the single statistic if one is configured instead of going
+                # empty.
                 if not history and source:
                     history = await async_read_hourly_consumption(self.hass, source, begin, finish)
                     history_source = source
-            elif source:
-                history = await async_read_hourly_consumption(self.hass, source, begin, finish)
+                    forecast_reason = (forecast_reason or 'balance empty; ') + 'fallback to ' + source
+            else:
+                forecast_reason = None
+                if source:
+                    history = await async_read_hourly_consumption(self.hass, source, begin, finish)
             forecast = shift_weekly_profile(history, target)
             points = [{'x': t.isoformat(), 'y': round(value, 4)} for t, value in sorted(forecast.items())]
-            per_source = {key: f'{entity_id}={len(series[key])}/48h'
-                          for key, entity_id in balance_sources.items() if key in series}
+            per_source = {key: f'{entity_id}={counter_counts.get(key, 0)} readings'
+                          for key, entity_id in balance_sources.items()} if use_balance else {}
             # State: measured consumption of the current day (balance of the
             # counters) when available; the weekly-profile forecast is a
             # separate attribute series for the dashboard.
             self._attr_native_value = round(sum(p['y'] for p in measured), 3) if measured else None
             self._attr_extra_state_attributes = {'status': 'ok' if len(points) == len(target) else 'partial',
                 'source': history_source, 'points': points, 'coverage': f'{len(points)}/{len(target)}',
-                'per_source': per_source, 'measured_points': measured,
+                'per_source': per_source, 'forecast_reason': forecast_reason,
+                'measured_points': measured,
                 'measured_total_kwh': round(sum(p['y'] for p in measured), 3) if measured else None,
                 'measured_readings': measured_counts, 'measured_reason': measured_reason,
                 'note': 'State: today measured balance; points: same weekday+hour from previous week'}
