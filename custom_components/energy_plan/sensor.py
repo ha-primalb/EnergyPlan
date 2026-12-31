@@ -629,7 +629,9 @@ class HomeForecastSensor(BaseEnergySensor):
         samples = {}
         counts = {}
         problems = []
-        parsed = parse_history_states(state_by_entity)
+        # Recorder rows carry naive local-time timestamps; anchor them to HA's
+        # time zone so downstream window math (aware datetimes) stays valid.
+        parsed = parse_history_states(state_by_entity, tz=dt_util.get_default_time_zone())
         for key, entity_id in balance_sources.items():
             points = parsed.get(entity_id, [])
             counts[key] = len(points)

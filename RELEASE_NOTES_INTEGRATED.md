@@ -18,8 +18,11 @@ sensora `sensor.energyplan_forecast_home_consumption`):
   „brak danych".
 - Awaria ścieżki statystyk nie usuwa już zmierzonego bilansu liczników
   (`measured_points`/`measured_total_kwh` pozostają na wykresie).
-- Quality: `pytest` 74 testy (nowe: sygnatura statystyk ×3,
-  `parse_history_states` ×3); `ruff check` 0 błędów.
+- Wiersze z historii mają znaczniki naiwne w czasie lokalnym HA; są kotwiczone
+  do strefy HA (`dt_util.get_default_time_zone()`) przed okienkową interpolacją,
+  więc nie rzucają `TypeError: can't compare offset-naive and offset-aware`.
+- Quality: `pytest` 75 testów (nowe: sygnatura statystyk ×3,
+  `parse_history_states` ×4); `ruff check` 0 błędów.
 
 ## 0.5.0-alpha.5 (2026-12-30)
 

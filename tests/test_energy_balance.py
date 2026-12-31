@@ -105,3 +105,29 @@ def test_parse_history_states_no_tz_keeps_naive():
     rows = {'sensor.a': [{'state': '1', 'attributes': None, 'last_changed': datetime(2026, 12, 31)}]}
     parsed = module.parse_history_states(rows)
     assert parsed['sensor.a'][0][0].tzinfo is None
+
+
+def test_history_pipeline_tz_anchored_no_naive_aware_mixed():
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo('Europe/Warsaw')
+    # Naive local-time rows, as returned by the Recorder, must be anchored to
+    # the HA time zone before window math; otherwise hourly_from_samples
+    # compares naive stamps against the aware midnight/now bounds and raises.
+    local = datetime(2026, 12, 31, 10, 0)
+    rows = {
+        'sensor.import': [{'state': '10', 'attributes': '{}', 'last_changed': local - timedelta(hours=1)}],
+    }
+    parsed = module.parse_history_states(rows, tz=tz)
+    stamp, _ = parsed['sensor.import'][0]
+    assert stamp.tzinfo is not None
+    midnight = datetime(2026, 12, 31, tzinfo=tz)
+    now = local.replace(tzinfo=tz)
+    # Window math on the anchored samples must not raise TypeError.
+    samples = {
+        'import': parsed['sensor.import'] + [(now, 11.0)],
+        'export': [(midnight, 0.0), (now, 0.0)],
+        'pv': [(midnight, 0.0), (now, 0.0)],
+        'charge': [(midnight, 0.0), (now, 0.0)],
+        'discharge': [(midnight, 0.0), (now, 0.0)],
+    }
+    assert module.hourly_from_samples(samples, midnight, now)
