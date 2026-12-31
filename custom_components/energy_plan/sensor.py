@@ -594,41 +594,59 @@ class HomeForecastSensor(BaseEnergySensor):
     async def _read_counter_states(self, entity_ids, start, end=None):
         """Counter state-change rows from the Recorder DB for a window.
 
-        Reads `states_changes` directly instead of going through the
-        history component, whose public API has moved between releases
-        (the `History` instance, a module-level function, or neither —
-        the field error `cannot import name 'async_get_significant_states'`
-        was observed on a build with none of them). `get_instance()` +
-        `async_async_session()` + the `StateChanges` model have been
-        stable since HA 2021. `states` alone only keeps the latest state
-        per entity — enough for today but not for the previous 48h;
-        `states_changes` holds the full history, which is what HA's own
-        history component reads. The recorder stores naive local-time
-        datetimes, so aware window bounds are converted with `dt_util`
-        before the query (and `parse_history_states` re-anchors the row
-        stamps with the same time zone). Returns rows grouped by entity
-        id; raises on failure so the caller can report the exact error.
+        Reads `states_changes` with a raw SQL query, avoiding both the
+        history component and the recorder ORM models, which have moved
+        between releases: the field build had no
+        `async_get_significant_states` at all, and
+        `recorder.models.StateChanges` is not re-exported by the
+        `models` package on other builds. The table layout used here —
+        `states_changes` joined to `states_attributes` on
+        `attributes_id`, columns `entity_id`, `state`, `last_updated` —
+        is what HA's own history component reads and has been stable
+        since 2018. The recorder stores naive UTC datetimes: aware
+        local window bounds are converted to naive UTC for the query,
+        and each row stamp is converted to aware local time before
+        returning. Rows are plain dicts grouped by entity id, shaped for
+        `parse_history_states()` without tz (stamps already aware).
+        Raises on failure so the caller can report the exact error.
         """
+        from datetime import UTC
+
         from homeassistant.components.recorder import get_instance
-        from homeassistant.components.recorder.models import StateChanges
-        from sqlalchemy import select
+        from sqlalchemy import text
 
-        def to_naive_local(stamp):
-            return stamp.astimezone(dt_util.get_default_time_zone()).replace(tzinfo=None)
+        tz = dt_util.get_default_time_zone()
 
-        clauses = [
-            StateChanges.entity_id.in_(entity_ids),
-            StateChanges.last_updated >= to_naive_local(start),
-        ]
+        def to_naive_utc(stamp):
+            return stamp.astimezone(UTC).replace(tzinfo=None)
+
+        placeholders = ', '.join(f':e{i}' for i in range(len(entity_ids)))
+        sql = (
+            'SELECT sc.entity_id, sc.last_updated, sc.state, sa.attributes '
+            'FROM states_changes AS sc '
+            'LEFT JOIN states_attributes AS sa '
+            'ON sa.attributes_id = sc.attributes_id '
+            f'WHERE sc.entity_id IN ({placeholders}) '
+            'AND sc.last_updated >= :start')
+        params = {f'e{i}': entity_id for i, entity_id in enumerate(entity_ids)}
+        params['start'] = to_naive_utc(start)
         if end is not None:
-            clauses.append(StateChanges.last_updated <= to_naive_local(end))
+            sql += ' AND sc.last_updated <= :end'
+            params['end'] = to_naive_utc(end)
+        sql += ' ORDER BY sc.last_updated ASC'
         async with get_instance(self.hass).async_async_session() as session:
-            result = await session.execute(
-                select(StateChanges).where(*clauses).order_by(StateChanges.last_updated))
-            raw_rows = result.scalars().all()
+            result = await session.execute(text(sql), params)
+            raw_rows = result.all()
         state_by_entity: dict = {}
         for row in raw_rows:
-            state_by_entity.setdefault(row.entity_id, []).append(row)
+            stamp = row[1]
+            if stamp is None:
+                continue
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=UTC)
+            state_by_entity.setdefault(row[0], []).append(
+                {'entity_id': row[0], 'state': row[2], 'attributes': row[3],
+                 'last_updated': stamp.astimezone(tz)})
         return state_by_entity
 
     async def _counter_samples(self, balance_sources, window_start, window_end, buffer_before=0):
@@ -636,9 +654,10 @@ class HomeForecastSensor(BaseEnergySensor):
 
         window_start/window_end (aware) bound the hours to compute;
         one extra hour of readings before window_start is always pulled
-        so the first hour has an interpolation baseline. Recorder rows
-        carry naive local-time timestamps; they are anchored to HA's
-        time zone so downstream window math stays valid. Returns
+        so the first hour has an interpolation baseline. `_read_counter_states`
+        returns rows whose stamps are already aware local time, so
+        `parse_history_states` runs without a time-zone argument and
+        downstream window math stays valid. Returns
         (samples, reading_counts, reason); reason names the exact
         failure so an empty result is diagnosable from attributes.
         """
@@ -650,7 +669,7 @@ class HomeForecastSensor(BaseEnergySensor):
             state_by_entity = await self._read_counter_states(list(balance_sources.values()), start, window_end)
         except Exception as exc:
             return {}, {}, f'history: {exc.__class__.__name__}: {exc}'
-        parsed = parse_history_states(state_by_entity, tz=dt_util.get_default_time_zone())
+        parsed = parse_history_states(state_by_entity)
         samples = {}
         counts = {}
         problems = []

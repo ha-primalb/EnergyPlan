@@ -4,7 +4,7 @@ Custom integration for Home Assistant. Separate sales and distribution tariff ca
 
 ## Wersja
 
-Aktualna wersja: **0.5.0-alpha.7** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
+Aktualna wersja: **0.5.0-alpha.8** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
 Pełny changelog: [`RELEASE_NOTES_INTEGRATED.md`](RELEASE_NOTES_INTEGRATED.md).
 
 Custom integration for Home Assistant. Separate sales and distribution tariff catalogs, strict JSON validation, current **illustrative** gross variable prices, and basic HA sensor availability checks.
@@ -137,6 +137,20 @@ See [RELEASE_v0.5.md](RELEASE_v0.5.md). Adds versioned fee components to live in
 
 Adds a fail-closed **economic decision for tomorrow** — charge from the grid vs sell the PV surplus. New pure, HA-independent helpers in [`strategy.py`](custom_components/energy_plan/strategy.py): `effective_capped_price()` (MAX monthly cap as a consumption-weighted effective price) and `economic_decision()` (compares grid-charge cost `price/η + degradation` against the peak discharge value and the RCE export value). The strategy schedule sensor now exposes tomorrow's prices, average RCE export value, the MAX cap, and the full verdict in the `economic` attribute, and listens to the RCE coordinator. The strategy sensor mirrors the schedule sensor's single source of truth instead of a divergent stub, and the household-demand forecast is computed from the 5-counter energy balance with a single-statistic fallback. Recorder reads now also accept the underlying entity (auto-statistic `.total/.energy/.sum`). Companion dashboard: [`dashboards/energyplan_lovelace_strategia_v6.yaml`](dashboards/energyplan_lovelace_strategia_v6.yaml). Verdicts remain **advisory only** — no device control.
 
+## v0.5.0-alpha.8: counter history via raw SQL on Recorder tables
+
+A second field error — `cannot import name 'StateChanges' from
+'homeassistant.components.recorder.models'` — showed the recorder's
+**ORM model imports are unstable too** (on the field build
+`recorder.models` is a package that does not re-export `StateChanges`).
+[`_read_counter_states()`](custom_components/energy_plan/sensor.py) now
+reads `states_changes` joined to `states_attributes` with a parameterised
+raw SQL query — the same schema HA's own history component uses, stable
+since 2018 and requiring no model imports. Window bounds are converted to
+naive UTC (the recorder convention) and row stamps are re-anchored to
+aware local time before return. Deploying this fix requires
+**alpha.8**. 76 tests, ruff clean.
+
 ## v0.5.0-alpha.7: balance paths read Recorder DB directly
 
 A field deployment on an HA build with **no** `get_history()` and **no**
@@ -144,8 +158,7 @@ module-level `async_get_significant_states` proved that the history
 component's public API is not stable enough to depend on. Both balance
 paths of [`HomeForecastSensor`](custom_components/energy_plan/sensor.py)
 (measured-today and the previous-week forecast) now read counter state
-rows directly from the Recorder (`get_instance()` →
-`async_async_session()` → `States` model, stable since HA 2021), grouped
+rows directly from the Recorder instead of the history component, grouped
 per entity and normalized by `parse_history_states()`. Long-term
 statistics remain only as a fallback for the single
 `strategy_home_energy_entity` configuration. `hourly_from_samples()`
@@ -167,9 +180,9 @@ switched both balance paths to the Recorder DB); (3) a `None` statistics
 payload is read as "no data" instead of crashing. A statistics-path
 failure no longer wipes the independently computed measured balance.
 
-## Przykładowy dashboard Lovelace
+## Dashboard Lovelace
 
-Plik [`dashboards/energy_plan_example.yaml`](dashboards/energy_plan_example.yaml) pokazuje ceny TGE (historia wczoraj/dziś i opublikowane jutro), źródła danych, pola na plan 72 h i wykonanie strategii. Wymaga karty **ApexCharts Card** z HACS. Szczegóły: [`dashboards/README.md`](dashboards/README.md). Moduł planowania i jego KPI są **placeholderami**, a nie działającym optymalizatorem w v0.5.
+Jedyny przykładowy dashboard to [`dashboards/energyplan_lovelace_strategia_v6.yaml`](dashboards/energyplan_lovelace_strategia_v6.yaml) — widok „dziś i jutro": bieżące ceny, zmierzone zużycie domu z bilansu liczników, prognoza ceny vs nadwyżki PV, akcje baterii i doradczy werdykt ekonomiczny. Wymaga karty **ApexCharts Card** z HACS. Szczegóły: [`dashboards/README.md`](dashboards/README.md).
 
 ## Zmiana nazwy na EnergyPlan
 
@@ -177,7 +190,7 @@ Zobacz [RENAME_NOTES.md](RENAME_NOTES.md). Zmiana domeny HA wymaga ponownej konf
 
 ## Wersja
 
-Aktualna wersja: **0.5.0-alpha.7** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
+Aktualna wersja: **0.5.0-alpha.8** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
 Pełny changelog: [`RELEASE_NOTES_INTEGRATED.md`](RELEASE_NOTES_INTEGRATED.md).
 
 ## Audyt i dokumentacja

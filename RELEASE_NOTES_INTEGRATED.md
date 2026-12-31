@@ -1,5 +1,24 @@
 # EnergyPlan changelog
 
+## 0.5.0-alpha.8 (2026-12-31)
+
+Kolejna naprawa polowa — po wdrożeniu alpha.7 zwrócony błąd
+`forecast_reason: history: ImportError: cannot import name
+'StateChanges' from 'homeassistant.components.recorder.models'`
+pokazało, że importy modeli ORM recordera są równie niestabilne między
+buildami HA co API komponentu history (w buildzie pola `recorder.models`
+to pakiet bez re-eksportu `StateChanges`). Dlatego
+[`_read_counter_states()`](custom_components/energy_plan/sensor.py)
+odczytuje historię liczników **raw SQL-em** na tabelach `states_changes`
++ `states_attributes` (łączenie po `attributes_id`) — dokładnie ten
+schemat, z którego korzysta własny history HA, stabilny od 2018; nie
+wymaga już żadnych importów modeli. Zmienne ograniczajace są
+parametryzowane, znaczniki wierszy (naiwne UTC wg konwencji recordera)
+są konwertowane do świadomego czasu lokalnego HA przed powrotem, więc
+dalsza matematyka okienna działa bez zmian. Wymagane wdrożenie to
+**alpha.8** (manifest). Quality: `pytest` 76 testów, `ruff check` 0
+błędów.
+
 ## 0.5.0-alpha.7 (2026-12-31)
 
 Kontynuacja napraw pól — po wdrożeniu alpha.6 z sensora wrócił błąd
@@ -30,6 +49,12 @@ bilansu (zmierzone dziś i prognoza) czytywają stany liczników
   sensor.…`), podobnie jak `measured_reason`.
 - Quality: `pytest` 76 testów (nowe: pojedynczy licznik w
   `hourly_from_samples`); `ruff check` 0 błędów.
+- Dashboardy: jedyny przykładowy pulpit to
+  [`dashboards/energyplan_lovelace_strategia_v6.yaml`](dashboards/energyplan_lovelace_strategia_v6.yaml);
+  usunięto starsze warianty (v4/v5, stage1, diagnostic, market_prices,
+  energy_plan_example oraz `energyplan_lovelace_integrated.yaml`),
+  dokumentacja (`dashboards/README.md`, `README.md`,
+  `MARKET_CHART_NOTES.md`) odnosi się teraz wyłącznie do v6.
 
 ## 0.5.0-alpha.6 (2026-12-31)
 
