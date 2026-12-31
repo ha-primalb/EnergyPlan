@@ -21,10 +21,19 @@
   `strategy_schedule` (jedyne źródło prawdy) i aktualizuje się natychmiast po
   zmianie tego sensora (listener stanu), nie czekając na godzinny tick. Stany:
   `status`=planer, `pv`=nadwyżka, `battery`=ładuj siecią, `dhw`/`heat`=boost/hold.
-- [`HomeForecastSensor`](custom_components/energy_plan/sensor.py): domowe
-  zużycie liczone **z bilansu 5 liczników** (import − export + PV ± bateria)
-  przez `calculate_hourly_home()`, a pojedyncza statystyka jest fallbackiem;
-  atrybut `source` wskazuje, skąd są dane.
+- [`HomeForecastSensor`](custom_components/energy_plan/sensor.py): stan i
+  atrybut `measured_points` to **zmierzone dziś** domowe zużycie — bilans 5
+  liczników (import − export + PV − charge + discharge) liczony z historii
+  stanów (`async_get_history`) przez nowy, czysty
+  `hourly_from_samples()` w [`energy_balance.py`](custom_components/energy_plan/energy_balance.py);
+  działa bez włączonych long-term statistics (liczniki interpolowane liniowo
+  w granicach godzin, nigdy ekstrapolowane — brak odczytu = brak godziny).
+  Prognoza (ta sama godzina tydzień wcześniej z `calculate_hourly_home()` na
+  statystykach) pozostaje w atrybutach `points`/`coverage`; pojedyncza
+  statystyka `strategy_home_energy_entity` jest fallbackiem, a atrybuty
+  `per_source` i `reason` pokazują, który licznik nie zwraca danych.
+- Dashboard v6: karta „Dziś — zużycie domu” pokazuje teraz **dwa szeregi** —
+  słupki zmierzonego zużycia (do teraz) i linię prognozy na resztę dnia.
 - [`recorder_history.py`](custom_components/energy_plan/recorder_history.py):
   - `_candidate_statistic_ids()` — podana encja jest próbowana także jako
     auto-statystyka (`.total`, `.energy`, `.sum`), więc konfiguracja przyjmuje
@@ -36,10 +45,12 @@
 - Dashboard v6 [`dashboards/energyplan_lovelace_strategia_v6.yaml`](dashboards/energyplan_lovelace_strategia_v6.yaml):
   widok „dziś + jutro” — bieżące ceny, prognoza zużycia (godzina z tydzień
   wcześniej), cena vs nadwyżka PV na jutro, werdykt ekonomiczny i akcje baterii.
-  Poprawiono nieważny `span.start: tomorrow` w kartach „Jutro” (apexcharts-card
-  przyjmuje `start: day` + `offset: 1d`), zdjęto niestandardowy
-  `include_in_legend` z `yaxis`, a `data_generator` kart jutra działa
-  obronnie, gdy atrybut `tomorrow_date` jeszcze nie istnieje.
+  Poprawiono nieważny `span.start: tomorrow` oraz brakujący znak offsetu
+  (`offset: 1d` → `offset: '+1d'`) w kartach „Jutro” (apexcharts-card v3.2.0
+  wymaga, by `span.offset` zaczynał się od `+` lub `-`; `graph_span: 1d`
+  zaczyna się od jutra), zdjęto niestandardowy `include_in_legend` z `yaxis`,
+  a `data_generator` kart jutra działa obronnie, gdy atrybut `tomorrow_date`
+  jeszcze nie istnieje.
 - Migracja rejestrów: przy uruchomieniu platformy [`sensor.py`](custom_components/energy_plan/sensor.py)
   jednorazowo przekazuje stare, nazwane `entity_id` (np. `sensor.strategy_schedule`,
   utworzone przez wcześniejsze wersje) na stabilne `sensor.energyplan_*` po

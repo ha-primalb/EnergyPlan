@@ -1,10 +1,12 @@
 import importlib.util
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location("energy_balance", Path(__file__).resolve().parents[1] / "custom_components/energy_plan/energy_balance.py")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 calculate_hourly_home = module.calculate_hourly_home
+hourly_from_samples = module.hourly_from_samples
 
 def test_complete_balance():
     result = calculate_hourly_home({1: .5}, {1: 1}, {1: 3}, {1: 1}, {1: .5})
@@ -15,3 +17,42 @@ def test_missing_hour_not_zero():
 
 def test_invalid_negative_balance():
     assert calculate_hourly_home({1: 0}, {1: 10}, {1: 1}, {1: 0}, {1: 0}) == {}
+
+
+def test_hourly_from_samples_interpolates():
+    tz = UTC
+    t0 = datetime(2026, 1, 1, tzinfo=tz)
+    # Window [00:00, 02:00): each hour = import +1.0 + PV +1.0 - charge +0.5
+    # - discharge +0.25 = 1.75 (the 00:30 reading only shapes interpolation).
+    samples = {'import': [(t0, 0.0), (t0 + timedelta(minutes=30), 0.5), (t0 + timedelta(hours=1), 1.0), (t0 + timedelta(hours=2), 2.0)],
+               'export': [(t0, 0.0), (t0 + timedelta(hours=2), 0.0)],
+               'pv': [(t0, 0.0), (t0 + timedelta(hours=2), 2.0)],
+               'charge': [(t0, 0.0), (t0 + timedelta(hours=2), 1.0)],
+               'discharge': [(t0, 0.0), (t0 + timedelta(hours=2), 0.5)]}
+    result = hourly_from_samples(samples, t0, t0 + timedelta(hours=2))
+    assert result == {t0: 1.75, t0 + timedelta(hours=1): 1.75}
+
+
+def test_hourly_from_samples_never_extrapolates():
+    tz = UTC
+    t0 = datetime(2026, 1, 1, tzinfo=tz)
+    # Import counter starts at 01:00 -> only hour 01:00 qualifies, never invented.
+    samples = {'import': [(t0 + timedelta(hours=1), 0.0), (t0 + timedelta(hours=2), 1.0)],
+               'export': [(t0, 0.0), (t0 + timedelta(hours=3), 0.0)],
+               'pv': [(t0, 0.0), (t0 + timedelta(hours=3), 0.0)],
+               'charge': [(t0, 0.0), (t0 + timedelta(hours=3), 0.0)],
+               'discharge': [(t0, 0.0), (t0 + timedelta(hours=3), 0.0)]}
+    result = hourly_from_samples(samples, t0, t0 + timedelta(hours=3))
+    assert result == {t0 + timedelta(hours=1): 1.0}
+
+
+def test_hourly_from_samples_missing_counter():
+    tz = UTC
+    t0 = datetime(2026, 1, 1, tzinfo=tz)
+    samples = {'import': [(t0, 0.0), (t0 + timedelta(hours=1), 1.0)],
+               'export': [],
+               'pv': [(t0, 0.0), (t0 + timedelta(hours=1), 0.0)],
+               'charge': [(t0, 0.0), (t0 + timedelta(hours=1), 0.0)],
+               'discharge': [(t0, 0.0), (t0 + timedelta(hours=1), 0.0)]}
+    assert hourly_from_samples(samples, t0, t0 + timedelta(hours=1)) == {}
+    assert hourly_from_samples({}, t0, t0 + timedelta(hours=1)) == {}
