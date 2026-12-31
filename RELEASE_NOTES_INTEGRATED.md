@@ -36,6 +36,15 @@
 - Dashboard v6 [`dashboards/energyplan_lovelace_strategia_v6.yaml`](dashboards/energyplan_lovelace_strategia_v6.yaml):
   widok „dziś + jutro” — bieżące ceny, prognoza zużycia (godzina z tydzień
   wcześniej), cena vs nadwyżka PV na jutro, werdykt ekonomiczny i akcje baterii.
+  Poprawiono nieważny `span.start: tomorrow` w kartach „Jutro” (apexcharts-card
+  przyjmuje `start: day` + `offset: 1d`), zdjęto niestandardowy
+  `include_in_legend` z `yaxis`, a `data_generator` kart jutra działa
+  obronnie, gdy atrybut `tomorrow_date` jeszcze nie istnieje.
+- Migracja rejestrów: przy uruchomieniu platformy [`sensor.py`](custom_components/energy_plan/sensor.py)
+  jednorazowo przekazuje stare, nazwane `entity_id` (np. `sensor.strategy_schedule`,
+  utworzone przez wcześniejsze wersje) na stabilne `sensor.energyplan_*` po
+  `unique_id`; HA automatycznie aktualizuje odnośniki w dashboardach,
+  automatyzacjach i szablonach.
 - Testy: [`tests/test_economic_decision.py`](tests/test_economic_decision.py)
   (11 testów: hold przy brakach, sprzedaż vs magazynowanie, cap, SOC pełne,
   niepoprawne dane, kandydackie ID statystyk).

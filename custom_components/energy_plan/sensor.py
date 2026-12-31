@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -30,9 +31,39 @@ from .recorder_history import async_read_hourly_consumption, shift_weekly_profil
 from .strategy import economic_decision, plan, select_boost_hours
 from .tariffs.validator import zone_at
 
+_LOGGER = logging.getLogger(__name__)
+
+
+async def _migrate_legacy_entity_ids(hass, entities):
+    """Rename legacy registry entries to the stable sensor.energyplan_* scheme.
+
+    Early versions let Home Assistant derive entity IDs from sensor names
+    (e.g. sensor.strategy_schedule). The registry unique_id is stable across
+    versions, so we anchor on it and rename once; HA propagates the new ID to
+    dashboards, automations and templates automatically.
+    """
+    from homeassistant.helpers import entity_registry as er
+
+    registry = er.async_get(hass)
+    renamed = 0
+    for entity in entities:
+        target = entity.entity_id
+        old = registry.async_get_entity_id("sensor", DOMAIN, entity._attr_unique_id)
+        if old is None or old == target:
+            continue
+        try:
+            registry.async_update_entity(old, new_entity_id=target)
+        except Exception as exc:  # noqa: BLE001 - a registry conflict must not break entry setup
+            _LOGGER.warning("EnergyPlan: could not rename %s -> %s: %s", old, target, exc)
+            continue
+        renamed += 1
+    if renamed:
+        _LOGGER.info("EnergyPlan: renamed %d sensor entity IDs to the stable sensor.energyplan_* scheme", renamed)
+
 
 async def async_setup_entry(hass, entry, async_add_entities):
     entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry), TGEStatusSensor(entry), MarketChartSensor(entry), StrategySensor(entry, "status"), StrategySensor(entry, "pv"), StrategySensor(entry, "battery"), StrategySensor(entry, "heat"), StrategySensor(entry, "dhw"), HomeForecastSensor(entry), OpenMeteoPVSensor(entry, "today"), OpenMeteoPVSensor(entry, "tomorrow"), OpenMeteoPVSensor(entry, "next_24h"), OpenMeteoPVSensor(entry, "status"), StrategyScheduleSensor(entry)]
+    await _migrate_legacy_entity_ids(hass, entities)
     async_add_entities(entities)
 
 class BaseEnergySensor(SensorEntity):

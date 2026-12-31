@@ -49,7 +49,6 @@ cards:
       label: Teraz
     yaxis:
       - decimals: 3
-        include_in_legend: false
     series:
       - entity: sensor.energyplan_strategy_schedule
         name: Cena zakupu brutto (TGE + markup + dystrybucja + VAT)
@@ -68,7 +67,8 @@ cards:
       title: Jutro — cena vs nadwyżka PV po zużyciu domu
     graph_span: 1d
     span:
-      start: tomorrow
+      start: 'day'
+      offset: '1d'
     now:
       show: false
     series:
@@ -76,7 +76,8 @@ cards:
         name: Nadwyżka PV (kWh/h)
         type: column
         data_generator: |
-          const day = entity.attributes.tomorrow_date;
+          const d = new Date(Date.now() + 86400000);
+          const day = entity.attributes.tomorrow_date || (d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'));
           return (entity.attributes.battery_plan || []).filter(p => p.x.startsWith(day)).map(p => [new Date(p.x).getTime(), Number(p.surplus_kwh)]).filter(p => Number.isFinite(p[1]));
   - type: markdown
     title: Jutro — decyzja ekonomiczna
@@ -144,13 +145,15 @@ cards:
       title: Jutro — akcje baterii (2=ładuj siecią, 1=ładuj PV, 0=uzyskaj z sieci, -1=rozładuj)
     graph_span: 1d
     span:
-      start: tomorrow
+      start: 'day'
+      offset: '1d'
     series:
       - entity: sensor.energyplan_strategy_schedule
         name: Magazyn
         type: column
         data_generator: |
-          const day = entity.attributes.tomorrow_date;
+          const d = new Date(Date.now() + 86400000);
+          const day = entity.attributes.tomorrow_date || (d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'));
           const code = {charge_grid:2, charge_pv:1, use_grid:0, use_battery:-1};
           return (entity.attributes.battery_plan || []).filter(p => p.x.startsWith(day)).map(p => [new Date(p.x).getTime(), code[p.action] ?? null]);
   - type: markdown
