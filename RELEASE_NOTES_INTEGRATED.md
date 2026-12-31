@@ -1,5 +1,26 @@
 # EnergyPlan changelog
 
+## 0.5.0-alpha.6 (2026-12-31)
+
+Poprawki pól (diagnozowane po atrybutach `reason`/`measured_reason`
+sensora `sensor.energyplan_forecast_home_consumption`):
+
+- `reason: statistics_during_period() missing 2 required positional
+  arguments: 'units' and 'types'` — wywołanie odbite w locie od sygnatury
+  (patrz [`recorder_history.py`](custom_components/energy_plan/recorder_history.py)).
+- `measured_reason: history: ImportError: cannot import name
+  'async_get_history'` — ścieżka historii stanów używa teraz publicznej
+  `async_get_significant_states` (`get_history()` + fallback modułowy,
+  odbicie opcjonalnego `end_time`); wiersze normalizuje
+  `parse_history_states()`.
+- `reason: 'NoneType' object is not iterable` — brak statystyki (wartość
+  `None` z `statistics_during_period`) nie jest już błędem; czytany jako
+  „brak danych".
+- Awaria ścieżki statystyk nie usuwa już zmierzonego bilansu liczników
+  (`measured_points`/`measured_total_kwh` pozostają na wykresie).
+- Quality: `pytest` 74 testy (nowe: sygnatura statystyk ×3,
+  `parse_history_states` ×3); `ruff check` 0 błędów.
+
 ## 0.5.0-alpha.5 (2026-12-30)
 
 - Strategy: decyzja ekonomiczna na jutro (ładowanie z sieci vs sprzedaż
@@ -24,10 +45,17 @@
 - [`HomeForecastSensor`](custom_components/energy_plan/sensor.py): stan i
   atrybut `measured_points` to **zmierzone dziś** domowe zużycie — bilans 5
   liczników (import − export + PV − charge + discharge) liczony z historii
-  stanów (`async_get_history`) przez nowy, czysty
+  stanów przez nowy, czysty
   `hourly_from_samples()` w [`energy_balance.py`](custom_components/energy_plan/energy_balance.py);
   działa bez włączonych long-term statistics (liczniki interpolowane liniowo
   w granicach godzin, nigdy ekstrapolowane — brak odczytu = brak godziny).
+  Odczyty pobierane przez publiczny API `async_get_significant_states`
+  (`get_history()` z fallbackiem do funkcji modułowej i odbiciem opcjonalnego
+  `end_time`); surowe wiersze normalizuje `parse_history_states()` (dict lub
+  obiekty ORM, atrybuty jako JSON albo dict, znaczniki naiwne w czasie
+  lokalnym HA lub aware). Wynik nie jest usuwany przy awarii ścieżki
+  statystyk, a atrybut `measured_reason` nazwuje dokładną przyczynę pustki
+  (`history: …`, `no readings: …`, `readings ok … but no complete hours`).
   Prognoza (ta sama godzina tydzień wcześniej z `calculate_hourly_home()` na
   statystykach) pozostaje w atrybutach `points`/`coverage`; pojedyncza
   statystyka `strategy_home_energy_entity` jest fallbackiem, a atrybuty
@@ -45,6 +73,8 @@
     5-argumentowa rzucała na polu `TypeError: missing 2 required positional
     arguments: 'units' and 'types'`; normalizator i tak wymaga `change`,
     więc pozostałe typy są traktowane jako brak danych.
+  - Brak danych statystyki zwracany przez HA jako `None` nie jest już
+    bledem `rows.extend(None)` — pusty wynik to po prostu „brak danych".
 - Dashboard v6 [`dashboards/energyplan_lovelace_strategia_v6.yaml`](dashboards/energyplan_lovelace_strategia_v6.yaml):
   widok „dziś + jutro” — bieżące ceny, prognoza zużycia (godzina z tydzień
   wcześniej), cena vs nadwyżka PV na jutro, werdykt ekonomiczny i akcje baterii.
@@ -62,7 +92,8 @@
 - Testy: [`tests/test_economic_decision.py`](tests/test_economic_decision.py)
   (11 testów: hold przy brakach, sprzedaż vs magazynowanie, cap, SOC pełne,
   niepoprawne dane, kandydackie ID statystyk).
-- Quality: `pytest` 65 testów; `ruff check` 0 błędów.
+- Quality: `pytest` 65 testów; `ruff check` 0 błędów. (Stan na alpha.5;
+  wersje alpha.6+ widne wyżej.)
 
 ## 0.5.0-alpha.4 (2026-12-30)
 

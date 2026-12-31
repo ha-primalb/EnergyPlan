@@ -56,3 +56,52 @@ def test_hourly_from_samples_missing_counter():
                'discharge': [(t0, 0.0), (t0 + timedelta(hours=1), 0.0)]}
     assert hourly_from_samples(samples, t0, t0 + timedelta(hours=1)) == {}
     assert hourly_from_samples({}, t0, t0 + timedelta(hours=1)) == {}
+
+
+class _Row:
+    def __init__(self, **kw):
+        self.__dict__.update(kw)
+
+
+def test_parse_history_states_dict_rows():
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo('Europe/Warsaw')
+    local = datetime(2026, 12, 31, 10, 0)  # naive: HA local time
+    rows = {
+        'sensor.a': [
+            {'state': '1.5', 'attributes': '{}', 'last_changed': local},
+            {'state': 'unavailable', 'attributes': '{}', 'last_changed': local + timedelta(hours=1)},
+            {'state': '2.0', 'attributes': '{"unit_of_measurement": "kWh"}',
+             'last_changed': local + timedelta(hours=1)},
+        ],
+        'sensor.wh': [
+            {'state': '5000', 'attributes': '{"unit_of_measurement": "Wh"}', 'last_changed': local},
+        ],
+        'sensor.empty': [],
+    }
+    parsed = module.parse_history_states(rows, tz=tz)
+    assert parsed['sensor.a'] == [(local.replace(tzinfo=tz), 1.5), ((local + timedelta(hours=1)).replace(tzinfo=tz), 2.0)]
+    assert parsed['sensor.wh'] == [(local.replace(tzinfo=tz), 5.0)]
+    assert 'sensor.empty' not in parsed
+
+
+def test_parse_history_states_orm_rows_and_bad_values():
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo('Europe/Warsaw')
+    local = datetime(2026, 12, 31, 10, 0)
+    rows = {
+        'sensor.a': [
+            _Row(state='3.25', attributes={'unit_of_measurement': 'kWh'}, last_changed=local),
+            _Row(state='-1', attributes='{}', last_changed=local + timedelta(hours=1)),
+            _Row(state='abc', attributes='{}', last_changed=local + timedelta(hours=1)),
+            _Row(state='4.0', attributes='not-json', last_changed=local + timedelta(hours=2)),
+        ],
+    }
+    parsed = module.parse_history_states(rows, tz=tz)
+    assert [v for _, v in parsed['sensor.a']] == [3.25, 4.0]
+
+
+def test_parse_history_states_no_tz_keeps_naive():
+    rows = {'sensor.a': [{'state': '1', 'attributes': None, 'last_changed': datetime(2026, 12, 31)}]}
+    parsed = module.parse_history_states(rows)
+    assert parsed['sensor.a'][0][0].tzinfo is None

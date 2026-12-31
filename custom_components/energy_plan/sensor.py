@@ -601,47 +601,42 @@ class HomeForecastSensor(BaseEnergySensor):
         failure so an empty chart is diagnosable from the sensor attributes.
         """
         from datetime import timedelta
-        from math import isfinite
 
-        from .energy_balance import hourly_from_samples
-        unit_factors = {'Wh': .001, 'kWh': 1.0, 'MWh': 1000.0}
+        from .energy_balance import hourly_from_samples, parse_history_states
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
         start = midnight - timedelta(hours=1)
+        entity_ids = list(balance_sources.values())
         try:
-            from homeassistant.components.history import async_get_history
-            history = await async_get_history(self.hass, entity_ids=set(balance_sources.values()),
-                                              start_time=start, end_time=dt_util.now())
-        except Exception as exc:
-            return [], {}, f'history: {exc.__class__.__name__}: {exc}'
+            # Newer HA exposes the call on the History instance; older builds
+            # only have the module-level function. Signature reflection keeps
+            # the optional end_time out on releases without it.
+            import inspect
+
+            from homeassistant.components.history import get_history
+
+            fetch = get_history(self.hass).async_get_significant_states
+            kwargs = {'entity_ids': entity_ids}
+            if 'end_time' in inspect.signature(fetch).parameters:
+                kwargs['end_time'] = dt_util.now()
+            state_by_entity = await fetch(start, **kwargs)
+        except Exception:
+            try:
+                from homeassistant.components.history import async_get_significant_states
+
+                state_by_entity = await async_get_significant_states(self.hass, start, entity_ids=entity_ids)
+            except Exception as exc:
+                return [], {}, f'history: {exc.__class__.__name__}: {exc}'
         samples = {}
         counts = {}
         problems = []
+        parsed = parse_history_states(state_by_entity)
         for key, entity_id in balance_sources.items():
-            points = []
-            bad_unit = None
-            for state in history.get(entity_id, []):
-                if state.state in ('unknown', 'unavailable'):
-                    continue
-                unit = state.attributes.get('unit_of_measurement')
-                if unit is not None and unit not in unit_factors:
-                    # A non-energy unit is reported instead of silently
-                    # dropped; the counter's unit is taken from its first
-                    # valid state.
-                    bad_unit = unit
-                    continue
-                factor = unit_factors.get(unit, 1.0)
-                try:
-                    value = float(state.state) * factor
-                except (TypeError, ValueError):
-                    continue
-                if not isfinite(value) or value < 0:
-                    continue
-                points.append((state.last_changed, value))
+            points = parsed.get(entity_id, [])
             counts[key] = len(points)
             if points:
                 samples[key] = points
             else:
-                problems.append(f'{key}={entity_id}' + (f'(unit={bad_unit})' if bad_unit else ''))
+                problems.append(f'{key}={entity_id}')
         if problems:
             return [], counts, 'no readings: ' + ', '.join(problems)
         measured = hourly_from_samples(samples, midnight, now)

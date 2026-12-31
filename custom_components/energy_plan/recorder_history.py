@@ -84,10 +84,12 @@ async def async_read_hourly_consumption(hass, statistic_id, start, end):
         return statistics_during_period(hass, start, end, set(ids), 'hour',
                                         **_statistic_tail_kwargs(statistics_during_period))
 
-    data = await get_instance(hass).async_add_executor_job(_read)
+    data = await get_instance(hass).async_add_executor_job(_read) or {}
     rows = []
     for identifier in ids:
-        rows.extend(data.get(identifier, []))
+        # statistics_during_period reports missing statistics as None, not [];
+        # both a None value and a None result must read as "no data".
+        rows.extend(data.get(identifier) or [])
         if rows:
             break
     # Caller must supply a statistic in kWh; no implicit unit guessing.

@@ -16,6 +16,65 @@ def calculate_hourly_home(import_kwh, export_kwh, pv_kwh, charge_kwh, discharge_
     return result
 
 
+def parse_history_states(state_by_entity, *, tz=None):
+    """Normalize raw Recorder history rows into cumulative kWh samples.
+
+    state_by_entity maps an entity id to the rows returned by
+    history.async_get_significant_states. A row may be a dict or an ORM object
+    and carries 'state', 'attributes' (a JSON string as stored by the Recorder,
+    or an already-decoded dict) and a 'last_changed' timestamp that may be
+    naive UTC or aware. The result maps each entity id to a list of
+    (aware local datetime, cumulative kWh) tuples sorted ascending. Unavailable,
+    non-numeric, non-finite or negative rows are dropped; a missing or
+    unrecognized unit_of_measurement is treated as kWh (cumulative energy
+    counters). Entities with no usable row are omitted.
+    """
+    import json
+
+    def field(row, name, default=None):
+        if isinstance(row, dict):
+            return row.get(name, default)
+        return getattr(row, name, default)
+
+    factors = {'Wh': .001, 'kWh': 1.0, 'MWh': 1000.0}
+    result = {}
+    for entity_id, rows in (state_by_entity or {}).items():
+        samples = []
+        for row in rows or []:
+            if row is None:
+                continue
+            state = field(row, 'state')
+            if state in (None, '', 'unknown', 'unavailable'):
+                continue
+            attrs = field(row, 'attributes')
+            if isinstance(attrs, str):
+                try:
+                    attrs = json.loads(attrs) if attrs else {}
+                except (TypeError, ValueError):
+                    attrs = {}
+            if not isinstance(attrs, dict):
+                attrs = {}
+            unit = attrs.get('unit_of_measurement')
+            try:
+                value = float(state) * factors.get(unit, 1.0)
+            except (TypeError, ValueError):
+                continue
+            if not isfinite(value) or value < 0:
+                continue
+            stamp = field(row, 'last_changed') or field(row, 'last_updated')
+            if stamp is None:
+                continue
+            if tz is not None:
+                # The Recorder stores naive datetimes in HA's local time;
+                # aware timestamps (future HA) are converted explicitly.
+                stamp = stamp.replace(tzinfo=tz) if stamp.tzinfo is None else stamp.astimezone(tz)
+            samples.append((stamp, value))
+        samples.sort(key=lambda item: item[0])
+        if samples:
+            result[entity_id] = samples
+    return result
+
+
 def hourly_from_samples(samples, start, end):
     """Hourly consumption from cumulative counter state samples.
 
