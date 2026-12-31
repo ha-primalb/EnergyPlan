@@ -17,3 +17,25 @@ def test_weekday_shift():
 
 def test_reject_negative():
     assert m.normalize_hourly_statistics([{'start':0,'change':-2}]) == {}
+
+
+def test_statistic_tail_kwargs_new_signature():
+    # Recent HA: optional units / statistic_types tail.
+    def modern(hass, start, end, statistic_ids, period, units=None, statistic_types=None):
+        return (units, statistic_types)
+    assert m._statistic_tail_kwargs(modern) == {'units': None, 'statistic_types': None}
+
+
+def test_statistic_tail_kwargs_required_units_types():
+    # At least one HA build declares required positional units and types;
+    # omitting them is exactly the TypeError seen in the field.
+    def legacy(hass, start, end, statistic_ids, period, units, types):
+        return (units, types)
+    assert m._statistic_tail_kwargs(legacy) == {'units': None, 'types': None}
+
+
+def test_statistic_tail_kwargs_none_tail():
+    # Very old HA: no tail at all; nothing extra to pass.
+    def old(hass, start, end, statistic_ids, period):
+        return period
+    assert m._statistic_tail_kwargs(old) == {}

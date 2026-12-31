@@ -579,7 +579,8 @@ class HomeForecastSensor(BaseEnergySensor):
     def __init__(self, entry):
         super().__init__(entry, "forecast_home_consumption")
         self._attr_native_value = None
-        self._attr_extra_state_attributes = {"status": "not_configured", "points": [], "measured_points": []}
+        self._attr_extra_state_attributes = {"status": "not_configured", "points": [], "measured_points": [],
+                                             "measured_readings": {}, "measured_reason": "not_configured"}
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
@@ -593,9 +594,11 @@ class HomeForecastSensor(BaseEnergySensor):
     async def _measured_today(self, balance_sources, now):
         """Measured hourly balance since midnight from counter state history.
 
-        Works without long-term statistics: cumulative counters are linearly
-        interpolated at hour boundaries and never extrapolated, so hours with
-        missing counter readings are left out instead of invented.
+        Returns (points, reading_counts, reason). Works without long-term
+        statistics: cumulative counters are linearly interpolated at hour
+        boundaries and never extrapolated, so hours with missing counter
+        readings are left out instead of invented. reason names the exact
+        failure so an empty chart is diagnosable from the sensor attributes.
         """
         from datetime import timedelta
         from math import isfinite
@@ -606,18 +609,27 @@ class HomeForecastSensor(BaseEnergySensor):
         start = midnight - timedelta(hours=1)
         try:
             from homeassistant.components.history import async_get_history
-            history = await async_get_history(self.hass, set(balance_sources.values()), start, dt_util.now())
-        except Exception:
-            return []
+            history = await async_get_history(self.hass, entity_ids=set(balance_sources.values()),
+                                              start_time=start, end_time=dt_util.now())
+        except Exception as exc:
+            return [], {}, f'history: {exc.__class__.__name__}: {exc}'
         samples = {}
+        counts = {}
+        problems = []
         for key, entity_id in balance_sources.items():
             points = []
+            bad_unit = None
             for state in history.get(entity_id, []):
                 if state.state in ('unknown', 'unavailable'):
                     continue
-                factor = unit_factors.get(state.attributes.get('unit_of_measurement'))
-                if factor is None:
+                unit = state.attributes.get('unit_of_measurement')
+                if unit is not None and unit not in unit_factors:
+                    # A non-energy unit is reported instead of silently
+                    # dropped; the counter's unit is taken from its first
+                    # valid state.
+                    bad_unit = unit
                     continue
+                factor = unit_factors.get(unit, 1.0)
                 try:
                     value = float(state.state) * factor
                 except (TypeError, ValueError):
@@ -625,12 +637,17 @@ class HomeForecastSensor(BaseEnergySensor):
                 if not isfinite(value) or value < 0:
                     continue
                 points.append((state.last_changed, value))
+            counts[key] = len(points)
             if points:
                 samples[key] = points
-        if len(samples) != len(balance_sources):
-            return []
+            else:
+                problems.append(f'{key}={entity_id}' + (f'(unit={bad_unit})' if bad_unit else ''))
+        if problems:
+            return [], counts, 'no readings: ' + ', '.join(problems)
         measured = hourly_from_samples(samples, midnight, now)
-        return [{'x': t.isoformat(), 'y': round(value, 4)} for t, value in sorted(measured.items())]
+        points_out = [{'x': t.isoformat(), 'y': round(value, 4)} for t, value in sorted(measured.items())]
+        reason = None if points_out else f'readings ok ({sum(counts.values())}) but no complete hours'
+        return points_out, counts, reason
 
     async def _update(self):
         from datetime import timedelta
@@ -648,13 +665,17 @@ class HomeForecastSensor(BaseEnergySensor):
         if not use_balance and not source:
             self._attr_native_value = None
             self._attr_extra_state_attributes = {'status': 'not_configured', 'points': [], 'measured_points': [],
+                'measured_readings': {},
+                'measured_reason': 'not_configured: ' + ', '.join(
+                    key for key, value in balance_sources.items() if not value),
                 'missing_sources': [key for key, value in balance_sources.items() if not value]}
             self.async_write_ha_state()
             return
         now = dt_util.now().replace(minute=0, second=0, microsecond=0)
         target = [now + timedelta(hours=i) for i in range(48)]
         history_source = 'balance(import,export,pv,battery)' if use_balance else source
-        measured = await self._measured_today(balance_sources, now) if use_balance else []
+        measured, measured_counts, measured_reason = (
+            await self._measured_today(balance_sources, now) if use_balance else ([], {}, 'balance not configured'))
         try:
             begin = target[0] - timedelta(days=7)
             finish = target[-1] - timedelta(days=7) + timedelta(hours=1)
@@ -687,10 +708,15 @@ class HomeForecastSensor(BaseEnergySensor):
                 'source': history_source, 'points': points, 'coverage': f'{len(points)}/{len(target)}',
                 'per_source': per_source, 'measured_points': measured,
                 'measured_total_kwh': round(sum(p['y'] for p in measured), 3) if measured else None,
+                'measured_readings': measured_counts, 'measured_reason': measured_reason,
                 'note': 'State: today measured balance; points: same weekday+hour from previous week'}
         except (ValueError, TypeError, RuntimeError, ImportError, KeyError) as exc:
-            self._attr_native_value = None
-            self._attr_extra_state_attributes = {'status': 'error', 'points': [], 'measured_points': [],
+            # A statistics/forecast failure must not wipe the measured balance,
+            # which is computed independently from counter state history.
+            self._attr_native_value = round(sum(p['y'] for p in measured), 3) if measured else None
+            self._attr_extra_state_attributes = {'status': 'error', 'points': [], 'measured_points': measured,
+                'measured_total_kwh': round(sum(p['y'] for p in measured), 3) if measured else None,
+                'measured_readings': measured_counts, 'measured_reason': measured_reason,
                 'reason': str(exc), 'source': history_source}
         self.async_write_ha_state()
 

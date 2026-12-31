@@ -38,10 +38,13 @@
   - `_candidate_statistic_ids()` — podana encja jest próbowana także jako
     auto-statystyka (`.total`, `.energy`, `.sum`), więc konfiguracja przyjmuje
     i statystykę, i encję, którą ją obejmuje.
-  - `statistics_during_period()` wywoływane w stabilnej, pozycyjnej formie
-    (słownik `types=` rzucałby `TypeError` na niektórych wersjach HA);
-    normalizator i tak wymaga `change`, więc pozostałe typy są traktowane jako
-    brak danych.
+  - `statistics_during_period()` — wywołanie odbite w locie od sygnatury
+    funkcji (`_statistic_tail_kwargs()`): w zależności od wersji HA domagana
+    jest inna lista ogonowych argumentów (`units`/`types` albo
+    `units`/`statistic_types`, albo żadna). Poprzednia „stabilna" forma
+    5-argumentowa rzucała na polu `TypeError: missing 2 required positional
+    arguments: 'units' and 'types'`; normalizator i tak wymaga `change`,
+    więc pozostałe typy są traktowane jako brak danych.
 - Dashboard v6 [`dashboards/energyplan_lovelace_strategia_v6.yaml`](dashboards/energyplan_lovelace_strategia_v6.yaml):
   widok „dziś + jutro” — bieżące ceny, prognoza zużycia (godzina z tydzień
   wcześniej), cena vs nadwyżka PV na jutro, werdykt ekonomiczny i akcje baterii.

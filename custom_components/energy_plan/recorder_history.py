@@ -51,6 +51,19 @@ def _candidate_statistic_ids(identifier):
     return candidates
 
 
+def _statistic_tail_kwargs(statistics_during_period):
+    """Extra keyword arguments for `statistics_during_period`, mirrored from its live signature.
+
+    Across HA releases the tail of the call changed: recent versions expose
+    optional `units` / `statistic_types`, while at least one version declares
+    required positional `units` and `types`. Passing `None` is accepted by both
+    (it means "no filtering"); omitting a required argument is a TypeError.
+    """
+    import inspect
+    tail = list(inspect.signature(statistics_during_period).parameters)[5:]
+    return {name: None for name in tail if name in ('units', 'statistic_types', 'types')}
+
+
 async def async_read_hourly_consumption(hass, statistic_id, start, end):
     """Fetch per-hour total household consumption using supported Recorder statistics API.
 
@@ -64,11 +77,12 @@ async def async_read_hourly_consumption(hass, statistic_id, start, end):
     ids = _candidate_statistic_ids(statistic_id)
 
     def _read():
-        # Use the stable positional signature so the call works across HA
-        # versions. The normalizer below already requires a 'change' value
-        # (produced by total/total_increasing statistics); anything else
-        # yields no usable rows and is treated as missing data.
-        return statistics_during_period(hass, start, end, set(ids), 'hour')
+        # Mirror the live signature (see _statistic_tail_kwargs) so the call
+        # works on every HA release. The normalizer below already requires a
+        # 'change' value (produced by total/total_increasing statistics);
+        # anything else yields no usable rows and is treated as missing data.
+        return statistics_during_period(hass, start, end, set(ids), 'hour',
+                                        **_statistic_tail_kwargs(statistics_during_period))
 
     data = await get_instance(hass).async_add_executor_job(_read)
     rows = []

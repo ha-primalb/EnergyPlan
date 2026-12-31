@@ -175,6 +175,8 @@ cards:
       {% if state_attr('sensor.energyplan_forecast_home_consumption', 'missing_sources') %} | nie skonfigurowano: {{ state_attr('sensor.energyplan_forecast_home_consumption', 'missing_sources') | join(', ') }}{% endif %}.
 
       **Bilans liczników (ostatnie 48h historii):** {{ (state_attr('sensor.energyplan_forecast_home_consumption', 'per_source') or {}) | dict2items | map(attribute=1) | join(', ') or 'brak danych' }}.
+      
+      **Zmierzone dziś (bilans liczników od 00:00):** {{ state_attr('sensor.energyplan_forecast_home_consumption', 'measured_total_kwh') or 0 }} kWh; odczyty: {{ (state_attr('sensor.energyplan_forecast_home_consumption', 'measured_readings') or {}) | dict2items | map(attribute=1) | join(', ') or 'brak' }}{% if state_attr('sensor.energyplan_forecast_home_consumption', 'measured_reason') %} | powód: {{ state_attr('sensor.energyplan_forecast_home_consumption', 'measured_reason') }}{% endif %}.
 
       **Status planera:** {{ state_attr(e, 'planner_status') or 'brak' }}; brakujące: {{ (state_attr(e, 'planner_missing') or []) | join(', ') or 'brak' }}.
 
