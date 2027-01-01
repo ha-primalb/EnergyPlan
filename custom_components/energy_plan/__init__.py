@@ -14,6 +14,8 @@ from .open_meteo_pv import OpenMeteoPVCoordinator
 from .rce_coordinator import RCECoordinator
 from .tariffs.validator import TariffError, load_catalog
 from .tge_coordinator import TGECoordinator
+from .shadow import ShadowLog
+from .weather import WeatherCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,7 +33,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # (async_start only loads the Store and does the one-shot first refresh).
     await coordinator.async_add_to_hass()
     catalogs["tge"] = coordinator
-    pv = OpenMeteoPVCoordinator(hass, entry)
+    # Shared weather cache (task 22): the ONLY weather source. The PV
+    # forecast (task 23) computes from this cache — no extra API call.
+    weather = WeatherCoordinator(hass, entry)
+    await weather.async_refresh()
+    await weather.async_add_to_hass()
+    catalogs["weather"] = weather
+    pv = OpenMeteoPVCoordinator(hass, entry, weather=weather)
     await pv.async_refresh()
     await pv.async_add_to_hass()
     catalogs["open_meteo_pv"] = pv
@@ -42,6 +50,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     journal = LiveJournal(hass, entry, rce, coordinator)
     await journal.async_start()
     catalogs["journal"] = journal
+    # Task 25: hourly strategy recommendations, persisted for verification.
+    shadow = ShadowLog(hass, entry)
+    await shadow.async_load()
+    catalogs["shadow"] = shadow
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = catalogs
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(entry.add_update_listener(_options_updated))
@@ -73,7 +85,9 @@ async def async_unload_entry(hass, entry):
         await data["tge"].async_shutdown()
         await data["rce"].async_shutdown()
         await data["open_meteo_pv"].async_shutdown()
+        await data["weather"].async_shutdown()
         await data["journal"].async_stop()
+        await data["shadow"].async_flush()
         hass.data[DOMAIN].pop(entry.entry_id, None)
         return True
     return False

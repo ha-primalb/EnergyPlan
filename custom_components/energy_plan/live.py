@@ -17,14 +17,17 @@ from .billing.settlement import settle
 from .const import (
     CONF_DYNAMIC_CAP,
     CONF_DYNAMIC_MARKUP,
+    CONF_DYNAMIC_MONTHLY,
     CONF_DYNAMIC_VERIFIED,
     CONF_EXPORT,
     CONF_GRID_EXPORT,
     CONF_GRID_IMPORT,
     CONF_IMPORT,
+    CONF_SALES_FIXED,
     CONF_SETTLEMENT,
+    CONF_DIST_FIXED,
     CONF_VAT,
-    DEFAULT_VAT,
+    config_value,
 )
 
 
@@ -132,14 +135,14 @@ class LiveJournal:
     @staticmethod
     def _settlement_mode(opts):
         # Canonical key first; legacy `settlement_mode` only for pre-v0.5 entries.
-        return opts.get(CONF_SETTLEMENT) or opts.get('settlement_mode') or 'net_billing_1h'
+        return config_value(opts, CONF_SETTLEMENT)
 
     @staticmethod
     def _settle_params(opts):
-        opust = opts.get('net_metering_ratio', opts.get('opust_factor', 0.7))
-        opening_kwh = opts.get('opening_kwh', 0)
-        opening_pln = opts.get('opening_deposit', 0)
-        deposit_factor = opts.get('deposit_factor', 1.23)
+        opust = config_value(opts, 'net_metering_ratio')
+        opening_kwh = config_value(opts, 'opening_kwh')
+        opening_pln = config_value(opts, 'opening_deposit')
+        deposit_factor = config_value(opts, 'deposit_factor')
         return opust, opening_kwh, opening_pln, deposit_factor
 
     def summary(self):
@@ -208,15 +211,21 @@ class LiveJournal:
             result['status'] = self.status
         return result
 
-    def invoice_preview(self, catalogs, month=None):
+    def invoice_preview(self, catalogs, month=None, sales_tariff=None, distribution_tariff=None):
+        """Month-to-date invoice preview for one tariff pair (fail-closed).
+
+        Task 26: ``sales_tariff`` / ``distribution_tariff`` override the
+        configured tariffs — the comparison invoice sensor uses this to price
+        the identical journal data with the comparison tariff pair.
+        """
         from .const import CONF_DISTRIBUTION, CONF_SALES
         opts = {**self.entry.data, **self.entry.options}
         from pathlib import Path
 
         from .tariffs.validator import tariff_versions
         root = Path(__file__).parent / 'tariffs'
-        sales = tariff_versions(root, 'sales', opts.get(CONF_SALES))
-        dist = tariff_versions(root, 'distribution', opts.get(CONF_DISTRIBUTION))
+        sales = tariff_versions(root, 'sales', sales_tariff or opts.get(CONF_SALES))
+        dist = tariff_versions(root, 'distribution', distribution_tariff or opts.get(CONF_DISTRIBUTION))
         now = dt_util.now()
         target_month = month or now.strftime('%Y-%m')
         from datetime import date
@@ -270,19 +279,21 @@ class LiveJournal:
         # The wizard stores the contract cap NET (PLN/kWh); calculate_live
         # expects GROSS, so convert with the configured VAT. Legacy
         # `dynamic_cap_gross` entries already hold a gross value.
-        cap_net = opts.get(CONF_DYNAMIC_CAP)
+        cap_net = config_value(opts, CONF_DYNAMIC_CAP)
         if cap_net:
-            dynamic_cap_gross = float(cap_net) * (1 + float(opts.get(CONF_VAT, DEFAULT_VAT)) / 100)
+            dynamic_cap_gross = float(cap_net) * (1 + float(config_value(opts, CONF_VAT)) / 100)
         else:
             dynamic_cap_gross = float(opts.get('dynamic_cap_gross')) if opts.get('dynamic_cap_gross') else None
         result = calculate_live(rows, sales, dist, mode=mode,
-            vat=opts.get(CONF_VAT, DEFAULT_VAT), opust=opust,
+            vat=config_value(opts, CONF_VAT), opust=opust,
             opening_kwh=opening_kwh, opening_deposit=opening_pln,
             deposit_factor=deposit_factor,
-            sales_fixed_net=opts.get('sales_fixed_monthly_net',0),
-            distribution_fixed_net=opts.get('distribution_fixed_monthly_net',0),
-            dynamic_markup_net=float(opts.get(CONF_DYNAMIC_MARKUP, opts.get('dynamic_markup_net', 0))),
-            dynamic_contract_verified=bool(opts.get(CONF_DYNAMIC_VERIFIED, False)),
+            sales_fixed_net=float(config_value(opts, CONF_SALES_FIXED)),
+            distribution_fixed_net=float(config_value(opts, CONF_DIST_FIXED)),
+            dynamic_sales_monthly_net=float(config_value(opts, CONF_DYNAMIC_MONTHLY))
+                if dynamic_sales else 0.0,
+            dynamic_markup_net=float(config_value(opts, CONF_DYNAMIC_MARKUP)),
+            dynamic_contract_verified=bool(config_value(opts, CONF_DYNAMIC_VERIFIED)),
             dynamic_cap_gross=dynamic_cap_gross,
             fee_components=catalogs.get('fees',[]))
         # A missing RCE no longer blocks the invoice for pure-import hours,
@@ -299,10 +310,22 @@ class LiveJournal:
             result['status'] = 'provisional_with_incomplete_hours'
         return result
 
-    def compare_tariffs(self, catalogs):
-        # Comparison remains unavailable until invoice-grade tariff catalog and
-        # settlement data are complete. Never present an unreliable ranking.
-        raise ValueError('Full tariff comparison requires verified complete tariff components')
+    def export_csv(self):
+        """Task 26: journal rows in the measurements CSV format used by
+        ``billing_cli.py reconcile`` / ``--dump-journal`` round-trips.
+
+        Columns match ``examples/measurements_template.csv``: timestamp,
+        import_kwh, export_kwh plus the market prices recorded per interval
+        (RCE/TGE) — empty when a price was missing at sample time.
+        """
+        rows = sorted(self.rows, key=lambda r: r['timestamp'])
+        return [
+            ['timestamp', 'import_kwh', 'export_kwh', 'rce_pln_mwh', 'tge_pln_mwh'],
+            *[ [r['timestamp'], str(r['import_kwh']), str(r['export_kwh']),
+                '' if r.get('rce_pln_mwh') is None else str(r['rce_pln_mwh']),
+                '' if r.get('tge_pln_mwh') is None else str(r['tge_pln_mwh'])]
+               for r in rows ]
+        ]
 
     async def async_stop(self):
         if self.unsubscribe:

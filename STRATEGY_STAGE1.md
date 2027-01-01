@@ -1,5 +1,9 @@
-> Kanoniczny opis: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
-> Ten dokument: strategia PV/SOC, `decide` — pogłębienie tematyczne.
+> **Historia, zastąpione** (zad. 24): aktualny, kanoniczny opis
+> strategii: [`docs/STRATEGY.md`](docs/STRATEGY.md). Poniższy tekst
+> (w tym sekcja „Ograniczenia") opisuje stan z etapu 1 — `decide()`
+> i `market_costs.py` zostały usunięte.
+>
+> Kanoniczny opis całości: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 # EnergyPlan strategy stage 1
 Read-only indicative recommendations. No inverter, battery, heating or DHW controls are sent.

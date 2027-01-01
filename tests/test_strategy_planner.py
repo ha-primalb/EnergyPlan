@@ -6,6 +6,7 @@ spec = importlib.util.spec_from_file_location("strategy", Path(__file__).resolve
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 weekly_profile, select_boost_hours, plan = module.weekly_profile, module.select_boost_hours, module.plan
+planner_missing, required_inputs = module.planner_missing, module.REQUIRED_INPUTS
 
 def hours(n=24):
     start = datetime(2026, 12, 30, tzinfo=UTC)
@@ -25,6 +26,13 @@ def test_boost_counts():
 
 def test_planner_fail_closed():
     assert plan({}, {}, {}, {}, None, 15)['automation_allowed'] is False
+
+def test_planner_missing_table_is_the_single_source_of_truth():
+    # Task 24: the documented required-input table drives the report.
+    assert set(required_inputs) == {'soc', 'capacity_kwh', 'purchase_prices', 'pv_forecast', 'home_forecast'}
+    assert set(planner_missing(None, None, {}, {}, {})) == set(required_inputs)
+    assert planner_missing(50, 15, {1: 1.0}, {1: 1.0}, {1: 1.0}) == []
+    assert planner_missing(None, 15, {1: 1.0}, {1: 1.0}, {1: 1.0}) == ['soc']
 
 def test_pv_room_and_boost():
     ts = hours()

@@ -15,7 +15,13 @@ FEE_NAMES = {'quality','oze','cogeneration','capacity','transition','network_fix
              'subscription','commercial','excise','other'}
 
 def fee_breakdown(rows, components, vat=23):
-    """Each fee: name, basis (per_kwh_import/per_month), rate_net, dates, source."""
+    """Each fee: name, basis (per_kwh_import/per_month), rate_net, dates, source.
+
+    ``gaps`` lists (component, month) pairs where the invoice period exceeds
+    the ``valid_to`` of a known component: the supplier may still charge that
+    fee for the month, but no verified rate exists in the catalog. A gap is
+    never filled with a guessed rate (task 27).
+    """
     result = {}
     months = set()
     for fee in components:
@@ -34,9 +40,25 @@ def fee_breakdown(rows, components, vat=23):
             for year,month in months:
                 if fee['valid_from'] <= date(year,month,1).isoformat() <= fee['valid_to']:
                     result[fee['name']] = result.get(fee['name'],D(0)) + D(fee['rate_net'])
+    # Task 27: months of the invoice period that outlive every known window of
+    # a component. A fee that starts later (valid_from after the month) is not
+    # a gap — it simply did not apply yet.
+    gaps = []
+    seen = set()
+    for fee in sorted(components, key=lambda f: f['name']):
+        for year, month in sorted(months):
+            month_label = f'{year:04d}-{month:02d}'
+            if fee['valid_to'] < date(year, month, 1).isoformat():
+                key = (fee['name'], month_label)
+                if key not in seen:
+                    seen.add(key)
+                    gaps.append({'component': fee['name'], 'month': month_label,
+                                 'valid_to': fee['valid_to']})
+    gaps.sort(key=lambda g: (g['month'], g['component']))
     factor = D(1)+D(vat)/100
     return {'lines_gross':{name:str(cents(value*factor)) for name,value in result.items()},
-            'total_gross':str(cents(sum(result.values(),D(0))*factor))}
+            'total_gross':str(cents(sum(result.values(),D(0))*factor)),
+            'gaps':gaps}
 
 def add_months(day, n):
     x = day.year*12+day.month-1+n

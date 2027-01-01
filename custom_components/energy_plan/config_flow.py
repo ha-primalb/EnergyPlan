@@ -79,16 +79,26 @@ class _Wizard:
                 return self.async_abort(reason="invalid_catalog", description_placeholders={"detail": str(exc)})
         return None
 
-    def _single_schema(self):
-        """One-page editor for data sources, primary and comparison tariffs."""
-        fields = {}
-        for key, default in (("battery_degradation_pln_kwh", 0.15),
-                             ("battery_roundtrip_efficiency", 0.90),
-                             ("export_uplift_net_per_kwh", 0),
-                             ("additional_variable_fees_net_per_kwh", 0)):
-            fields[vol.Optional(key, default=self._draft.get(key, default))] = vol.All(
-                vol.Coerce(float), vol.Range(min=0, max=1 if key == "battery_roundtrip_efficiency" else None))
+    def _section(self, fields, key, title, purpose):
+        """Static markdown header for one data category (task 17).
 
+        The submitted value is filtered out in `_single` so the header keys
+        never reach the config entry.
+        """
+        fields[vol.Optional(f"_md_{key}", default="")] = selector.MarkdownSelector(
+            f"## {title}\n{purpose}")
+
+    def _single_schema(self):
+        """One-page editor grouped by data category (task 16/17).
+
+        Six sections: 1. Taryfy i umowa, 2. Liczniki, 3. Rozliczenie i
+        opłaty, 4. PV i meteo, 5. Magazyn, 6. Dom i strategia.
+        """
+        fields = {}
+        # 1. Taryfy i umowa
+        self._section(fields, "1_tariff", "1. Taryfy i umowa",
+                      "Która taryfa sprzedażowa i dystrybucyjna oraz w jakim "
+                      "modelu rozliczenia rozlicza faktura.")
         for kind in ("sales", "distribution"):
             catalog = self._catalogs[kind]
             providers = {"tauron": "TAURON" if kind == "sales" else "TAURON Dystrybucja"}
@@ -98,36 +108,72 @@ class _Wizard:
             choices = {key: item.get("name", key) for key, item in catalog.items()}
             _choice(fields, f"{kind}_tariff", choices, self._draft)
         _choice(fields, "settlement_model", MODELS, self._draft)
+
+        # 2. Liczniki (produkcja i zużycie)
+        self._section(fields, "2_meter", "2. Liczniki (produkcja i zużycie)",
+                      "Cumulative kWh counters of the grid; every billing and "
+                      "house-history value is derived from them.")
         _entity(fields, "grid_import_energy_sensor", self._draft, ("import_energy_entity", "grid_import_entity", "import_sensor", "import_entity"))
         _entity(fields, "grid_export_energy_sensor", self._draft, ("export_energy_entity", "grid_export_entity", "export_sensor", "export_entity"))
-        _entity(fields, "strategy_soc_entity", self._draft, default="sensor.inverter_battery")
-        _entity(fields, "strategy_pv_energy_entity", self._draft, default=self._solarman_default("sensor.inverter_total_pv_generation"))
-        _entity(fields, "strategy_battery_charge_entity", self._draft, default=self._solarman_default("sensor.inverter_total_battery_charge"))
-        _entity(fields, "strategy_battery_discharge_entity", self._draft, default=self._solarman_default("sensor.inverter_total_battery_discharge"))
-        _entity(fields, "strategy_home_energy_entity", self._draft)
-        _entity(fields, "strategy_pv_forecast_entity", self._draft, default=self._pv_forecast_default())
-        fields[vol.Optional("strategy_pv_peak_kwp", default=self._draft.get("strategy_pv_peak_kwp", 0.0))] = vol.Coerce(float)
-        fields[vol.Optional("strategy_pv_performance_ratio", default=self._draft.get("strategy_pv_performance_ratio", 0.80))] = vol.Coerce(float)
-        fields[vol.Optional("strategy_pv_tilt_deg", default=self._draft.get("strategy_pv_tilt_deg", 30.0))] = vol.All(vol.Coerce(float), vol.Range(min=0, max=90))
-        fields[vol.Optional("strategy_pv_azimuth_deg", default=self._draft.get("strategy_pv_azimuth_deg", 0.0))] = vol.All(vol.Coerce(float), vol.Range(min=-180, max=180))
-        for key, default, maximum in (("strategy_battery_capacity_kwh", 15, 1000),
-                                      ("strategy_dhw_day_hours", 1, 16),
-                                      ("strategy_dhw_night_hours", 1, 8),
-                                      ("strategy_heat_day_hours", 2, 16),
-                                      ("strategy_heat_night_hours", 2, 8)):
-            fields[vol.Optional(key, default=self._draft.get(key, default))] = vol.All(
-                vol.Coerce(float if key.endswith('kwh') else int), vol.Range(min=0, max=maximum))
 
+        # 3. Rozliczenie i opłaty
+        self._section(fields, "3_settlement", "3. Rozliczenie i opłaty",
+                      "Contract constants of the invoice: VAT, opust, fixed "
+                      "fees, dynamic markup/cap and opening balances.")
         for key, default in (("dynamic_markup_net_per_kwh", 0), ("dynamic_sales_monthly_net", 0),
                               ("dynamic_max_weighted_cap_net_per_kwh", 0),
                               ("sales_fixed_monthly_net", 0), ("distribution_fixed_monthly_net", 0),
-                              ("vat_percent", 23), ("net_metering_ratio", 0.8)):
+                              ("vat_percent", 23), ("net_metering_ratio", 0.8),
+                              ("export_uplift_net_per_kwh", 0),
+                              ("additional_variable_fees_net_per_kwh", 0),
+                              ("opening_kwh", 0), ("opening_deposit", 0),
+                              ("deposit_factor", 1.23)):
             fields[vol.Optional(key, default=self._draft.get(key, default))] = vol.All(
                 vol.Coerce(float), vol.Range(min=0, max=100 if key == "vat_percent" else None))
         fields[vol.Optional("dynamic_contract_valid_from", default=self._draft.get("dynamic_contract_valid_from", ""))] = str
         # Contract-terms acknowledgement is stored in the entry (not purged), so
         # dynamic tariffs can pass the invoice preview verification.
         fields[vol.Optional("dynamic_contract_verified", default=bool(self._draft.get("dynamic_contract_verified", False)))] = selector.BooleanSelector()
+
+        # 4. PV i meteo
+        self._section(fields, "4_pv", "4. PV i meteo",
+                      "PV installation parameters drive the hourly yield "
+                      "forecast; heat-pump parameters drive the heating "
+                      "demand forecast (both advisory).")
+        _entity(fields, "strategy_pv_energy_entity", self._draft, default=self._solarman_default("sensor.inverter_total_pv_generation"))
+        _entity(fields, "strategy_pv_forecast_entity", self._draft, default=self._pv_forecast_default())
+        fields[vol.Optional("strategy_pv_peak_kwp", default=self._draft.get("strategy_pv_peak_kwp", 0.0))] = vol.Coerce(float)
+        fields[vol.Optional("strategy_pv_performance_ratio", default=self._draft.get("strategy_pv_performance_ratio", 0.80))] = vol.Coerce(float)
+        fields[vol.Optional("strategy_pv_tilt_deg", default=self._draft.get("strategy_pv_tilt_deg", 30.0))] = vol.All(vol.Coerce(float), vol.Range(min=0, max=90))
+        fields[vol.Optional("strategy_pv_azimuth_deg", default=self._draft.get("strategy_pv_azimuth_deg", 0.0))] = vol.All(vol.Coerce(float), vol.Range(min=-180, max=180))
+        for key, default, maximum in (("strategy_heat_pump_power_kw", 0.0, 200.0),
+                                      ("strategy_heat_pump_efficiency", 3.0, 5.0),
+                                      ("strategy_building_heat_loss_w_k", 0.0, 20000.0)):
+            fields[vol.Optional(key, default=self._draft.get(key, default))] = vol.All(
+                vol.Coerce(float), vol.Range(min=0, max=maximum))
+
+        # 5. Magazyn
+        self._section(fields, "5_battery", "5. Magazyn",
+                      "Battery state and economics used by the strategy "
+                      "(charge vs. export decision).")
+        _entity(fields, "strategy_soc_entity", self._draft, default="sensor.inverter_battery")
+        _entity(fields, "strategy_battery_charge_entity", self._draft, default=self._solarman_default("sensor.inverter_total_battery_charge"))
+        _entity(fields, "strategy_battery_discharge_entity", self._draft, default=self._solarman_default("sensor.inverter_total_battery_discharge"))
+        fields[vol.Optional("strategy_battery_capacity_kwh", default=self._draft.get("strategy_battery_capacity_kwh", 15))] = vol.All(vol.Coerce(float), vol.Range(min=0, max=1000))
+        fields[vol.Optional("battery_roundtrip_efficiency", default=self._draft.get("battery_roundtrip_efficiency", 0.90))] = vol.All(vol.Coerce(float), vol.Range(min=0, max=1))
+        fields[vol.Optional("battery_degradation_pln_kwh", default=self._draft.get("battery_degradation_pln_kwh", 0.15))] = vol.All(vol.Coerce(float), vol.Range(min=0))
+
+        # 6. Dom i strategia
+        self._section(fields, "6_strategy", "6. Dom i strategia",
+                      "House consumption fallback and boost hour preferences "
+                      "for the advisory strategy.")
+        _entity(fields, "strategy_home_energy_entity", self._draft)
+        for key, default, maximum in (("strategy_dhw_day_hours", 1, 16),
+                                      ("strategy_dhw_night_hours", 1, 8),
+                                      ("strategy_heat_day_hours", 2, 16),
+                                      ("strategy_heat_night_hours", 2, 8)):
+            fields[vol.Optional(key, default=self._draft.get(key, default))] = vol.All(
+                vol.Coerce(float if key.endswith('kwh') else int), vol.Range(min=0, max=maximum))
         return vol.Schema(fields)
 
     async def _single(self, user_input):
@@ -149,6 +195,9 @@ class _Wizard:
                 except (TypeError, ValueError):
                     errors["dynamic_contract_valid_from"] = "invalid_input"
             if not errors:
+                # Section headers are UI-only; they must never reach the entry.
+                for key in [k for k in user_input if k.startswith("_md_")]:
+                    user_input.pop(key, None)
                 self._draft.update(user_input)
                 return await self._finish()
         return self.async_show_form(step_id="single", data_schema=self._single_schema(), errors=errors)

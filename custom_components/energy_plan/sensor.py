@@ -17,7 +17,10 @@ from .const import (
     CONF_DISTRIBUTION,
     CONF_DYNAMIC_MARKUP,
     CONF_EXPORT,
+    CONF_HEAT_LOSS_W_K,
+    CONF_HEAT_PUMP_EFFICIENCY,
     CONF_GRID_EXPORT,
+    config_value,
     CONF_GRID_IMPORT,
     CONF_IMPORT,
     CONF_SALES,
@@ -25,11 +28,25 @@ from .const import (
     CONF_VAT,
     DEFAULT_VAT,
     DOMAIN,
+    SENSOR_CATALOG,
 )
+from .data_health import (
+    build_data_health,
+    coverage_48h as dh_coverage_48h,
+    detect_gap,
+    meter_status,
+    pv_status,
+    rce_status,
+    tge_status,
+)
+from .history import apply_home_source_hierarchy, async_read_counter_states, source_label_for_balance
+from .open_meteo_pv import resolve_pv_source
 from .pv_forecast import parse_pv_forecast, parse_soc
 from .recorder_history import async_read_hourly_consumption, shift_weekly_profile
-from .strategy import economic_decision, plan, select_boost_hours
+from .shadow import evaluate_day
+from .strategy import economic_decision, heat_boost_hours, plan, select_boost_hours
 from .tariffs.validator import zone_at
+from .weather import estimate_heat_hours, weather_status
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -62,7 +79,35 @@ async def _migrate_legacy_entity_ids(hass, entities):
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    entities = [PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"), PriceSensor(entry, "total"), SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT), TGEPriceSensor(entry, "today"), TGEPriceSensor(entry, "tomorrow"), SettlementSensor(entry, "status"), SettlementSensor(entry, "import"), SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"), RCEPriceSensor(entry, "current"), RCEPriceSensor(entry, "tomorrow_average"), InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"), MonthlyInvoiceSensor(entry, "comparison"), TGEThreeDaysSensor(entry), TGEStatusSensor(entry), MarketChartSensor(entry), StrategySensor(entry, "status"), StrategySensor(entry, "pv"), StrategySensor(entry, "battery"), StrategySensor(entry, "heat"), StrategySensor(entry, "dhw"), HomeForecastSensor(entry), OpenMeteoPVSensor(entry, "today"), OpenMeteoPVSensor(entry, "tomorrow"), OpenMeteoPVSensor(entry, "next_24h"), OpenMeteoPVSensor(entry, "status"), StrategyScheduleSensor(entry)]
+    # Entity catalog by data category — 1:1 with const.SENSOR_CATALOG and
+    # docs/ARCHITECTURE.md §4 (task 19). Order is grouped per category.
+    entities = [
+        # 1. Produkcja i zużycie (liczniki, bilans domu, rozliczenie)
+        SourceSensor(entry, CONF_IMPORT), SourceSensor(entry, CONF_EXPORT),
+        SettlementSensor(entry, "status"), SettlementSensor(entry, "import"),
+        SettlementSensor(entry, "export"), SettlementSensor(entry, "credit"),
+        HomeForecastSensor(entry),
+        # 2. Ceny (rynkowe i bieżące)
+        PriceSensor(entry, "sales"), PriceSensor(entry, "distribution"),
+        PriceSensor(entry, "total"), TGEPriceSensor(entry, "today"),
+        TGEPriceSensor(entry, "tomorrow"), RCEPriceSensor(entry, "current"),
+        RCEPriceSensor(entry, "tomorrow_average"), TGEThreeDaysSensor(entry),
+        TGEStatusSensor(entry), MarketChartSensor(entry),
+        # 3. Taryfy (rozliczenie po taryfie z katalogu)
+        InvoicePreviewSensor(entry), MonthlyInvoiceSensor(entry, "main"),
+        MonthlyInvoiceSensor(entry, "comparison"),
+        # 4. Prognoza (meteo — task 22; PV)
+        WeatherSensor(entry, "temperature"), WeatherSensor(entry, "cloud"),
+        OpenMeteoPVSensor(entry, "today"), OpenMeteoPVSensor(entry, "tomorrow"),
+        OpenMeteoPVSensor(entry, "next_24h"), OpenMeteoPVSensor(entry, "status"),
+        ForecastAccuracySensor(entry),
+        # 5. Strategia (advisory)
+        StrategySensor(entry, "status"), StrategySensor(entry, "pv"),
+        StrategySensor(entry, "battery"), StrategySensor(entry, "heat"),
+        StrategySensor(entry, "dhw"), StrategyScheduleSensor(entry),
+        # 6. Metadane (stan źródeł danych)
+        DataHealthSensor(entry),
+    ]
     await _migrate_legacy_entity_ids(hass, entities)
     async_add_entities(entities)
 
@@ -80,10 +125,29 @@ class BaseEnergySensor(SensorEntity):
     @property
     def config(self):
         return {**self.entry.data, **self.entry.options}
+    @property
+    def extra_state_attributes(self):
+        """Catalog attributes first so sensors always expose their data
+        category, origin and purpose (task 19). Runtime attributes written by
+        subclasses win: a dynamic ``source`` (e.g. the actually-used home
+        history source) overrides the catalog default.
+        """
+        catalog = SENSOR_CATALOG.get(self._attr_suggested_object_id.removeprefix("energyplan_"))
+        if catalog is None:
+            return self._attr_extra_state_attributes
+        data_category, source, purpose = catalog
+        attrs = {"data_category": data_category, "source": source, "purpose": purpose}
+        if self._attr_extra_state_attributes:
+            attrs.update(self._attr_extra_state_attributes)
+        return attrs
 
 def _config_value(config, canonical, *legacy):
-    """Canonical config key first, legacy fallback for pre-v0.5 entries."""
-    return config.get(canonical) or next((config.get(k) for k in legacy if config.get(k)), None)
+    """Canonical config key first, legacy fallback for pre-v0.5 entries.
+
+    Delegates to :func:`const.config_value` so that aliases and defaults
+    live in the single canonical catalog (task 16).
+    """
+    return config_value(config, canonical, *legacy)
 
 class PriceSensor(BaseEnergySensor):
     _attr_native_unit_of_measurement = "PLN/kWh"
@@ -332,51 +396,111 @@ class InvoicePreviewSensor(BaseEnergySensor):
 
 
 class MonthlyInvoiceSensor(BaseEnergySensor):
-    """Expose available partial monthly invoice without fabricating missing costs."""
+    """Expose available partial monthly invoice without fabricating missing costs.
+
+    Task 26: the billing month comes from ``select.energyplan_billing_month``
+    (falling back to the current month). ``main`` prices the journal with the
+    configured tariff pair; ``comparison`` prices the identical data with the
+    comparison tariff pair — so any difference is a pure tariff difference.
+    """
     _attr_native_unit_of_measurement = "PLN"
     _attr_icon = "mdi:receipt-text"
     def __init__(self, entry, variant):
         super().__init__(entry, f"invoice_{variant}")
         self.variant = variant
         self._attr_name = f"Invoice {variant}"
+    def _tariff_pair(self, config):
+        if self.variant == 'main':
+            return config.get('sales_tariff'), config.get('distribution_tariff')
+        return config.get('comparison_sales_tariff'), config.get('comparison_distribution_tariff')
+    def _billing_month(self):
+        from .billing.reconcile import selected_month
+        state = self.hass.states.get('select.energyplan_billing_month')
+        return selected_month(state.state if state else None,
+                              dt_util.now().strftime('%Y-%m'))
     async def async_added_to_hass(self):
         await super().async_added_to_hass()
         data = self.hass.data[DOMAIN][self.entry.entry_id]
         self.async_on_remove(data['journal'].subscribe(self._refresh))
         self.async_on_remove(data['rce'].async_add_listener(self._refresh))
         self.async_on_remove(data['tge'].async_add_listener(self._refresh))
+        # Task 26: the billing month is a native select entity.
+        self.async_on_remove(async_track_state_change_event(
+            self.hass, 'select.energyplan_billing_month', self._refresh))
         self._refresh()
     @callback
     def _refresh(self):
         data = self.hass.data[DOMAIN][self.entry.entry_id]
         config = self.config
-        tariff = config.get('sales_tariff') if self.variant == 'main' else config.get('comparison_sales_tariff')
-        if self.variant == 'comparison':
+        sales, dist = self._tariff_pair(config)
+        month = self._billing_month()
+        if not sales or not dist:
             self._attr_native_value = None
-            self._attr_extra_state_attributes = {'status': 'comparison_not_calculated', 'tariff': tariff, 'monthly': {}}
-        else:
-            months = sorted({datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo('Europe/Warsaw')).strftime('%Y-%m')
-                             for r in data['journal'].rows})
-            monthly = {}
-            errors = {}
-            for month in months:
-                try:
-                    preview = data['journal'].invoice_preview(data, month=month)
-                    monthly[month] = {
-                        'status': 'provisional', 'to_pay': float(preview['estimated_to_date']),
-                        'import_kwh': preview.get('import_kwh'),
-                        'export_kwh': preview.get('export_kwh'),
-                        'tariff_date': month,
-                    }
-                except (ValueError, TypeError, KeyError) as exc:
-                    errors[month] = str(exc)
-            current = dt_util.now().strftime('%Y-%m')
-            self._attr_native_value = monthly.get(current, {}).get('to_pay')
             self._attr_extra_state_attributes = {
-                'status': 'provisional' if monthly else 'unavailable',
-                'tariff': tariff, 'monthly': monthly, 'missing_months': errors,
-                'note': 'Historical tariff version selected per measured interval; only available measured data, not an official invoice',
+                'status': 'not_configured', 'month': month,
+                'sales_tariff': sales, 'distribution_tariff': dist,
+                'note': f'The {self.variant} tariff pair is not configured',
             }
+            self.async_write_ha_state()
+            return
+        months = sorted({datetime.fromisoformat(r['timestamp']).astimezone(ZoneInfo('Europe/Warsaw')).strftime('%Y-%m')
+                         for r in data['journal'].rows})
+        monthly = {}
+        errors = {}
+        for m in months:
+            try:
+                preview = data['journal'].invoice_preview(data, month=m,
+                                                          sales_tariff=sales,
+                                                          distribution_tariff=dist)
+                month_info = {
+                    'status': preview.get('status', 'provisional'),
+                    'to_pay': float(preview['estimated_to_date']),
+                    'import_kwh': preview.get('import_kwh'),
+                    'export_kwh': preview.get('export_kwh'),
+                    'tariff_date': m,
+                }
+                # Task 27: name the concrete gaps in the month itself —
+                # a fee component whose valid_to has passed, and the
+                # net-metering per-zone opust allocation when present.
+                if preview.get('fees_gap'):
+                    month_info['fees_gap'] = True
+                    month_info['fee_gaps'] = preview.get('fee_gaps', [])
+                if preview.get('offset_kwh') is not None:
+                    month_info['offset_kwh'] = preview.get('offset_kwh')
+                    month_info['offset_zones'] = preview.get('offset_zones')
+                monthly[m] = month_info
+            except (ValueError, TypeError, KeyError) as exc:
+                # Fail closed: a month without a tariff version (e.g. the
+                # 2027-01 GZE gap) lands here with the naming message.
+                errors[m] = str(exc)
+        self._attr_native_value = monthly.get(month, {}).get('to_pay')
+        fees_gap = any(m.get('fees_gap') for m in monthly.values())
+        # Contract fields are surfaced so the user sees from which date
+        # the dynamic-tariff model is valid and whether the contract
+        # terms were acknowledged (fail-closed: without it the dynamic
+        # preview raises and the month lands in missing_months).
+        attrs = {
+            'status': 'provisional' if monthly else 'unavailable',
+            'month': month,
+            'sales_tariff': sales, 'distribution_tariff': dist,
+            'monthly': monthly, 'missing_months': errors,
+            'fees_gap': fees_gap,
+            'contract_valid_from': config.get('dynamic_contract_valid_from'),
+            'dynamic_contract_verified': bool(config.get('dynamic_contract_verified', False)),
+            'opening_deposit': config.get('opening_deposit'),
+            'note': 'Historical tariff version selected per measured interval; only available measured data, not an official invoice',
+        }
+        if fees_gap:
+            attrs['note'] += '; fees gap — see monthly.fee_gaps for the components without a verified rate'
+        if self.variant == 'main':
+            comparison = self.hass.states.get('sensor.energyplan_invoice_comparison')
+            if comparison is not None:
+                comp = (comparison.attributes.get('monthly') or {}).get(month, {})
+                main = monthly.get(month, {}).get('to_pay')
+                comp_value = comp.get('to_pay')
+                if main is not None and comp_value is not None:
+                    attrs['difference_main_minus_comparison_pln'] = round(main - comp_value, 2)
+        self._attr_extra_state_attributes = attrs
         self.async_write_ha_state()
 
 class TGEThreeDaysSensor(BaseEnergySensor):
@@ -579,7 +703,6 @@ class HomeForecastSensor(BaseEnergySensor):
     def __init__(self, entry):
         super().__init__(entry, "forecast_home_consumption")
         self._attr_native_value = None
-        self._stored_utc = None
         self._attr_extra_state_attributes = {"status": "not_configured", "points": [], "measured_points": [],
                                              "measured_readings": {}, "measured_reason": "not_configured"}
 
@@ -592,135 +715,16 @@ class HomeForecastSensor(BaseEnergySensor):
     def _tick(self, now):
         self.hass.async_create_task(self._update())
 
-    @staticmethod
-    def _recorder_session(recorder):
-        """A DB session context manager, tolerating per-build API drift.
-
-        Returns (context_manager, is_async): recent HA exposes
-        `Recorder.async_async_session`, older builds
-        `Recorder.async_session`, and ancient builds only the
-        synchronous `Recorder.session`. All three were observed missing
-        on different field builds; the SQL below works on any of them.
-        """
-        for name in ('async_async_session', 'async_session'):
-            factory = getattr(recorder, name, None)
-            if callable(factory):
-                return factory(), True
-        factory = getattr(recorder, 'session', None)
-        if callable(factory):
-            return factory(), False
-        raise AttributeError('no session accessor on this recorder build')
-
-    async def _stored_timestamps_utc(self):
-        """Whether this recorder stores naive UTC (True) or naive local (False).
-
-        HA changed this convention across releases. A recent `states` row
-        is compared against both conventions and the closer one wins: the
-        UTC offset difference is at least 1h, which dwarfs any row
-        staleness. Cached per instance; on any failure UTC is assumed
-        (the recent default).
-        """
-        if self._stored_utc is not None:
-            return self._stored_utc
-        from datetime import UTC, datetime
-
-        from homeassistant.components.recorder import get_instance
-        from sqlalchemy import text
-
-        tz = dt_util.get_default_time_zone()
-        verdict = True
-        try:
-            cm, is_async = self._recorder_session(get_instance(self.hass))
-            probe = text('SELECT last_updated FROM states ORDER BY state_id DESC LIMIT 1')
-            if is_async:
-                async with cm as session:
-                    stamp = (await session.execute(probe)).scalar_one_or_none()
-            else:
-                with cm as session:
-                    stamp = session.execute(probe).scalar_one_or_none()
-            if stamp is not None and stamp.tzinfo is None:
-                as_utc = abs((datetime.now(UTC) - stamp.replace(tzinfo=UTC)).total_seconds())
-                as_local = abs((dt_util.now() - stamp.replace(tzinfo=tz)).total_seconds())
-                verdict = as_utc <= as_local
-        except Exception:
-            verdict = True
-        self._stored_utc = verdict
-        return verdict
-
-    async def _read_counter_states(self, entity_ids, start, end=None):
-        """Counter state-change rows from the Recorder DB for a window.
-
-        A raw SQL query against `states_changes` joined to `states` (for
-        `entity_id`) and `states_attributes` (for the attribute JSON) —
-        the same schema HA's own history component reads, stable since
-        2018. This avoids the history component and the recorder ORM
-        models, whose APIs differ per build: `async_get_significant_states`,
-        `recorder.models.StateChanges`, and even the session accessor name
-        were all missing on different field builds. The recorder stores
-        naive timestamps in UTC or local time depending on the build;
-        `_stored_timestamps_utc()` probes the convention once. Aware
-        window bounds are converted to the stored convention before the
-        query, and each row stamp is converted to aware local time
-        before returning. Rows are plain dicts grouped by entity id,
-        shaped for `parse_history_states()` without tz (stamps already
-        aware). Raises on failure so the caller can report the exact
-        error.
-        """
-        from datetime import UTC
-
-        from homeassistant.components.recorder import get_instance
-        from sqlalchemy import text
-
-        tz = dt_util.get_default_time_zone()
-        stored_utc = await self._stored_timestamps_utc()
-
-        def to_db(stamp):
-            return stamp.astimezone(UTC if stored_utc else tz).replace(tzinfo=None)
-
-        placeholders = ', '.join(f':e{i}' for i in range(len(entity_ids)))
-        sql = (
-            'SELECT st.entity_id, sc.last_updated, sc.state, sa.attributes '
-            'FROM states_changes AS sc '
-            'JOIN states AS st ON st.state_id = sc.state_id '
-            'LEFT JOIN states_attributes AS sa ON sa.attributes_id = sc.attributes_id '
-            f'WHERE st.entity_id IN ({placeholders}) '
-            'AND sc.last_updated >= :start')
-        params = {f'e{i}': entity_id for i, entity_id in enumerate(entity_ids)}
-        params['start'] = to_db(start)
-        if end is not None:
-            sql += ' AND sc.last_updated <= :end'
-            params['end'] = to_db(end)
-        sql += ' ORDER BY sc.last_updated ASC'
-        cm, is_async = self._recorder_session(get_instance(self.hass))
-        if is_async:
-            async with cm as session:
-                result = await session.execute(text(sql), params)
-                raw_rows = result.all()
-        else:
-            with cm as session:
-                result = session.execute(text(sql), params)
-                raw_rows = result.all()
-        state_by_entity: dict = {}
-        for row in raw_rows:
-            stamp = row[1]
-            if stamp is None:
-                continue
-            if stamp.tzinfo is None:
-                stamp = stamp.replace(tzinfo=UTC if stored_utc else tz)
-            state_by_entity.setdefault(row[0], []).append(
-                {'entity_id': row[0], 'state': row[2], 'attributes': row[3],
-                 'last_updated': stamp.astimezone(tz)})
-        return state_by_entity
-
     async def _counter_samples(self, balance_sources, window_start, window_end, buffer_before=0):
         """Aware local-time cumulative kWh samples per counter key.
 
         window_start/window_end (aware) bound the hours to compute;
         one extra hour of readings before window_start is always pulled
-        so the first hour has an interpolation baseline. `_read_counter_states`
-        returns rows whose stamps are already aware local time, so
-        `parse_history_states` runs without a time-zone argument and
-        downstream window math stays valid. Returns
+        so the first hour has an interpolation baseline.
+        `history.async_read_counter_states` (official history API with a
+        raw-SQL fallback for older builds) returns rows whose stamps are
+        already aware local time, so `parse_history_states` runs without a
+        time-zone argument and downstream window math stays valid. Returns
         (samples, reading_counts, reason); reason names the exact
         failure so an empty result is diagnosable from attributes.
         """
@@ -729,7 +733,7 @@ class HomeForecastSensor(BaseEnergySensor):
         from .energy_balance import parse_history_states
         start = window_start - timedelta(hours=buffer_before + 1)
         try:
-            state_by_entity = await self._read_counter_states(list(balance_sources.values()), start, window_end)
+            state_by_entity = await async_read_counter_states(self.hass, list(balance_sources.values()), start, window_end)
         except Exception as exc:
             return {}, {}, f'history: {exc.__class__.__name__}: {exc}'
         parsed = parse_history_states(state_by_entity)
@@ -791,7 +795,9 @@ class HomeForecastSensor(BaseEnergySensor):
             return
         now = dt_util.now().replace(minute=0, second=0, microsecond=0)
         target = [now + timedelta(hours=i) for i in range(48)]
-        history_source = 'balance(import,export,pv,battery)' if use_balance else source
+        # Placeholder label for the error path; the balance path replaces it
+        # with per-counter reading counts after the history read.
+        history_source = source_label_for_balance({}, list(balance_sources)) if use_balance else source
         measured, measured_counts, measured_reason = (
             await self._measured_today(balance_sources, now) if use_balance else ([], {}, 'balance not configured'))
         try:
@@ -800,22 +806,18 @@ class HomeForecastSensor(BaseEnergySensor):
             if use_balance:
                 # Five counters are the primary demand model, read from the
                 # Recorder state history (works without long-term statistics);
-                # a single statistic is the fallback when the balance is empty.
+                # a single statistic is the fallback when the balance is empty
+                # (hierarchy: history.apply_home_source_hierarchy).
                 from .energy_balance import hourly_from_samples
                 samples, counter_counts, counter_reason = await self._counter_samples(
                     balance_sources, begin, finish)
                 history = hourly_from_samples(samples, begin, finish)
-                if counter_reason:
-                    forecast_reason = counter_reason
-                else:
-                    forecast_reason = None
-                # A counter without enough readings breaks the balance; use
-                # the single statistic if one is configured instead of going
-                # empty.
-                if not history and source:
+                history, history_source, forecast_reason = apply_home_source_hierarchy(
+                    history, source,
+                    source_label_for_balance(counter_counts, list(balance_sources)),
+                    counter_reason)
+                if history is None:
                     history = await async_read_hourly_consumption(self.hass, source, begin, finish)
-                    history_source = source
-                    forecast_reason = (forecast_reason or 'balance empty; ') + 'fallback to ' + source
             else:
                 forecast_reason = None
                 if source:
@@ -915,8 +917,27 @@ class StrategyScheduleSensor(BaseEnergySensor):
                 day_prices = {t:p for t,p in prices.items() if t.date() == d}
                 selected.update(select_boost_hours(day_prices, day_count=day, night_count=night))
             return selected
+        # Weather-aware heat-pump boost (task 22): the heat-pump runs only in
+        # hours where the shared weather cache gives a positive demand; without
+        # weather data the plain cheapest-hours model applies (documented in
+        # the strategy_heat_model attribute).
+        heat_model = 'cheapest_hours (no weather)'
+        heat_eff = config.get('strategy_heat_pump_efficiency')
+        heat_loss = config.get('strategy_building_heat_loss_w_k')
+        if heat_eff and heat_loss:
+            weather = data.get('weather')
+            if weather is not None and getattr(weather, 'data', None):
+                temps = {t: v.get('temperature_2m')
+                         for t, v in weather.data.items()
+                         if isinstance(v, dict)}
+                demand = estimate_heat_hours(temps, float(heat_loss), float(heat_eff))
+                if demand:
+                    heat, heat_model = heat_boost_hours(prices, demand,
+                                                        day_count=int(config.get('strategy_heat_day_hours', 2)),
+                                                        night_count=int(config.get('strategy_heat_night_hours', 2)))
+        if heat_model == 'cheapest_hours (no weather)':
+            heat = chosen(int(config.get('strategy_heat_day_hours', 2)), int(config.get('strategy_heat_night_hours', 2)))
         dhw = chosen(int(config.get('strategy_dhw_day_hours', 1)), int(config.get('strategy_dhw_night_hours', 1)))
-        heat = chosen(int(config.get('strategy_heat_day_hours', 2)), int(config.get('strategy_heat_night_hours', 2)))
         schedule = [{'x': t.isoformat(), 'price': p, 'dhw': int(t in dhw), 'heat': int(t in heat)} for t,p in sorted(prices.items())]
         # Read SOC and timestamped hourly PV production; missing values remain missing.
         soc_entity = config.get('strategy_soc_entity')
@@ -924,15 +945,17 @@ class StrategyScheduleSensor(BaseEnergySensor):
         soc = parse_soc(self.hass.states.get(soc_entity)) if soc_entity else None
         pv_state = self.hass.states.get(pv_entity) if pv_entity else None
         tz = ZoneInfo(self.hass.config.time_zone)
-        pv_forecast = parse_pv_forecast(pv_state.attributes, local_tz=tz) if pv_state else {}
-        pv_source = pv_entity if pv_forecast else 'open_meteo_direct'
-        if not pv_forecast:
-            for stamp, value in data['open_meteo_pv'].cached.items():
-                try:
-                    hour = datetime.fromisoformat(stamp).astimezone(tz)
-                    pv_forecast[hour] = float(value)
-                except (ValueError, TypeError):
-                    continue
+        entity_forecast = parse_pv_forecast(pv_state.attributes, local_tz=tz) if pv_state else {}
+        om_forecast = {}
+        for stamp, value in data['open_meteo_pv'].cached.items():
+            try:
+                om_forecast[datetime.fromisoformat(stamp).astimezone(tz)] = float(value)
+            except (ValueError, TypeError):
+                continue
+        # Source precedence (task 23): explicit entity first, internal model
+        # fills the hours it does not cover; coverage reported per source.
+        pv_source, pv_coverage = resolve_pv_source(entity_forecast, om_forecast, pv_entity)
+        pv_forecast = {**om_forecast, **entity_forecast}
         home_state = self.hass.states.get('sensor.energyplan_forecast_home_consumption')
         home_forecast = {}
         if home_state:
@@ -949,7 +972,8 @@ class StrategyScheduleSensor(BaseEnergySensor):
             dhw_day=int(config.get('strategy_dhw_day_hours', 1)),
             dhw_night=int(config.get('strategy_dhw_night_hours', 1)),
             heat_day=int(config.get('strategy_heat_day_hours', 2)),
-            heat_night=int(config.get('strategy_heat_night_hours', 2)))
+            heat_night=int(config.get('strategy_heat_night_hours', 2)),
+            dhw_hours=sorted(dhw), heat_hours=sorted(heat))
         current = forecast_plan.get('hours', {}).get(now.isoformat(), {})
         # Tomorrow's published prices drive the economic charge-vs-export verdict.
         tomorrow_prices = {t: p for t, p in prices.items() if t.date() == tomorrow}
@@ -967,6 +991,9 @@ class StrategyScheduleSensor(BaseEnergySensor):
             efficiency=float(config.get('battery_roundtrip_efficiency', 0.9)),
             degradation=float(config.get('battery_degradation_pln_kwh', 0.15)),
             cap_gross_per_kwh=cap_gross)
+        self._record_shadow(data, now, prices, pv_forecast, home_forecast,
+                            soc, forecast_plan.get('target_soc'), dhw, heat,
+                            current, economic)
         self._attr_native_value = 'advisory' if prices else 'waiting_for_prices'
         self._attr_extra_state_attributes = {
             'sales_tariff': config.get('sales_tariff'), 'distribution_tariff': config.get('distribution_tariff'),
@@ -975,6 +1002,7 @@ class StrategyScheduleSensor(BaseEnergySensor):
             'pricing_basis': 'TGE Fixing I + sales markup + selected distribution tariff + variable fees + VAT' if sales and sales.get('pricing_model') == 'dynamic_fixing_i' else 'Configured fixed sales + selected distribution tariff + VAT',
             'soc_percent': soc, 'pv_forecast_source': pv_source,
             'pv_forecast_coverage': len(pv_forecast),
+            'pv_forecast_coverage_by_source': pv_coverage,
             'home_forecast_coverage': len(home_forecast),
             'planner_status': forecast_plan.get('status'),
             'planner_missing': forecast_plan.get('missing', []),
@@ -986,6 +1014,7 @@ class StrategyScheduleSensor(BaseEnergySensor):
                               for x, row in forecast_plan.get('hours', {}).items()],
             'schedule': schedule, 'dhw_hours': [t.isoformat() for t in sorted(dhw)],
             'heat_hours': [t.isoformat() for t in sorted(heat)],
+            'heat_boost_model': heat_model,
             'tomorrow_date': tomorrow.isoformat(),
             'tomorrow_price_coverage': f'{len(tomorrow_prices)}/24',
             'tomorrow_export_price_pln_kwh': (round(export_price, 4) if export_price is not None else None),
@@ -996,6 +1025,155 @@ class StrategyScheduleSensor(BaseEnergySensor):
             'reason': 'Advisory boost schedule; temperature, PV forecast, SOC and device safety not validated',
             'coverage': f'{len(prices)}/48',
             'note': 'Only published prices are used; no zero price substitutions. Incomplete future day is not filled.'}
+        self.async_write_ha_state()
+
+    def _record_shadow(self, data, now, prices, pv_forecast, home_forecast,
+                       soc, target_soc, dhw, heat, current, economic):
+        """Task 25: log this hour's recommendation (once per local hour).
+
+        The record keeps the exact inputs the plan used, so the
+        recommendation can be compared afterwards with what actually
+        happened (boost hour vs real heat-pump runtime, PV forecast vs
+        measured yield, ...).
+        """
+        try:
+            shadow = data.get('shadow')
+            if shadow is None:
+                return
+            pv_hour = pv_forecast.get(now)
+            home_hour = home_forecast.get(now)
+            added = shadow.record(now, {
+                'soc': soc,
+                'pv_forecast_kwh': (round(float(pv_hour), 4) if pv_hour is not None else None),
+                'home_forecast_kwh': (round(float(home_hour), 4) if home_hour is not None else None),
+                'prices_used': {'hour': prices.get(now), 'coverage': f'{len(prices)}/48'},
+                'verdict': economic.get('verdict'),
+                'target_soc': target_soc,
+                'dhw': now in dhw,
+                'heat': now in heat,
+            })
+            if added:
+                self.hass.async_create_task(shadow.async_flush())
+        except Exception as exc:  # noqa: BLE001 - shadow logging is best-effort
+            _LOGGER.warning('EnergyPlan: shadow log record failed: %s', exc)
+
+
+class ForecastAccuracySensor(BaseEnergySensor):
+    """Task 25: forecast vs measurement (MAE per source, last full day).
+
+    Compares what the advisory strategy logged (shadow log, once per hour)
+    with what the counters actually measured: PV from
+    ``strategy_pv_energy_entity`` and household consumption from the five-
+    counter balance (same source as ``forecast_home_consumption``), with the
+    single demand statistic as fallback. Missing measurement is reported as
+    ``no_measurement`` — never as a zero error.
+    """
+    _attr_name = "EnergyPlan forecast accuracy"
+    _attr_icon = 'mdi:target'
+    _attr_native_unit_of_measurement = "kWh"
+
+    def __init__(self, entry):
+        super().__init__(entry, 'forecast_accuracy')
+        self._attr_native_value = None
+        self._attr_extra_state_attributes = {'status': 'waiting', 'date': None,
+                                             'pv': {'mae_kwh': None, 'hours': 0, 'coverage': '0/0'},
+                                             'home': {'mae_kwh': None, 'hours': 0, 'coverage': '0/0'},
+                                             'reason': 'waiting for a full day of shadow log'}
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(async_track_time_change(self.hass, self._tick, minute=5, second=0))
+        self.hass.async_create_task(self._update())
+
+    @callback
+    def _tick(self, now):
+        self.hass.async_create_task(self._update())
+
+    def _counter_sources(self):
+        return {
+            'import': self.config.get('grid_import_energy_sensor'),
+            'export': self.config.get('grid_export_energy_sensor'),
+            'pv': self.config.get('strategy_pv_energy_entity'),
+            'charge': self.config.get('strategy_battery_charge_entity'),
+            'discharge': self.config.get('strategy_battery_discharge_entity'),
+        }
+
+    async def _hourly_window(self, start, end, sources):
+        """Hourly (PV, home) kWh for a window from counter state history."""
+        from datetime import timedelta
+
+        from .energy_balance import hourly_from_samples, parse_history_states
+        try:
+            state_by_entity = await async_read_counter_states(
+                self.hass, [v for v in sources.values() if v], start - timedelta(hours=1), end)
+        except Exception as exc:  # noqa: BLE001 - report as missing, do not break the sensor
+            return {}, f'history: {exc.__class__.__name__}: {exc}'
+        parsed = parse_history_states(state_by_entity)
+        samples = {key: parsed[entity] for key, entity in sources.items() if parsed.get(entity)}
+        if len(samples) not in (1, 5):
+            missing = [f'{key}={entity}' for key, entity in sources.items() if not parsed.get(entity)]
+            return {}, ('no usable counter readings: ' + ', '.join(missing)) if missing else 'incomplete counter set'
+        pv_map, home_map = {}, {}
+        for hour, value in sorted(hourly_from_samples(samples, start, end).items()):
+            if 'pv' in samples:
+                pv_map[hour] = value
+            if len(samples) == 5:
+                home_map[hour] = value
+        return {'pv': pv_map, 'home': home_map}, None
+
+    async def _update(self):
+        from datetime import timedelta
+
+        from homeassistant.util import dt as dt_util
+        data = self.hass.data[DOMAIN][self.entry.entry_id]
+        shadow = data.get('shadow')
+        rows = getattr(shadow, 'rows', None) if shadow is not None else None
+        if not rows:
+            self._attr_native_value = None
+            self._attr_extra_state_attributes = {'status': 'no_evaluation', 'date': None,
+                'pv': {'mae_kwh': None, 'hours': 0, 'coverage': '0/0'},
+                'home': {'mae_kwh': None, 'hours': 0, 'coverage': '0/0'},
+                'reason': 'shadow log is empty — the strategy has not logged a full day yet'}
+            self.async_write_ha_state()
+            return
+        now = dt_util.now().replace(minute=0, second=0, microsecond=0)
+        day = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)
+        # Window: the whole previous local day plus the start of today; the
+        # shadow log keys select only the full day. One extra hour of counter
+        # baseline before window start feeds the first-hour interpolation.
+        window_start, window_end = now - timedelta(days=1), now
+        sources = self._counter_sources()
+        statistic = self.config.get('strategy_home_energy_entity')
+        if not any(sources.values()) and not statistic:
+            self._attr_native_value = None
+            self._attr_extra_state_attributes = {'status': 'not_configured', 'date': day.isoformat(),
+                'pv': {'mae_kwh': None, 'hours': 0, 'coverage': '0/0'},
+                'home': {'mae_kwh': None, 'hours': 0, 'coverage': '0/0'},
+                'reason': 'no measurement source configured (counters or home energy statistic)'}
+            self.async_write_ha_state()
+            return
+        pv_measured, home_measured, measured_source = {}, {}, None
+        window_result, window_reason = await self._hourly_window(window_start, window_end, sources)
+        if window_reason is None:
+            pv_measured = window_result.get('pv', {})
+            home_measured = window_result.get('home', {})
+            measured_source = 'counters'
+        if not home_measured and statistic:
+            # Fallback hierarchy, same as forecast_home_consumption.
+            try:
+                fallback = await async_read_hourly_consumption(self.hass, statistic, window_start, window_end)
+            except Exception as exc:  # noqa: BLE001
+                fallback = {}
+            if fallback:
+                home_measured = fallback
+                measured_source = 'statistic'
+        result = evaluate_day(rows, pv_measured, home_measured, day=day.date())
+        self._attr_native_value = result['home']['mae_kwh']
+        self._attr_extra_state_attributes = {'status': result['status'], 'date': result['date'],
+                                             'pv': result['pv'], 'home': result['home'],
+                                             'measured_source': measured_source,
+                                             'reason': result['reason'],
+                                             'note': 'MAE of the advisory forecast vs counter measurement; missing measurement is reported, never a zero error'}
         self.async_write_ha_state()
 
 
@@ -1036,6 +1214,160 @@ class OpenMeteoPVSensor(BaseEnergySensor):
                       if a <= datetime.fromisoformat(stamp) < b]
             self._attr_native_value = round(sum(p['y'] for p in points), 3) if points else None
             self._attr_extra_state_attributes = {'hourly': points, 'source': 'open-meteo', 'estimated': True,
-                                                 'last_success': pv.last_success, 'last_error': pv.last_error,
-                                                 'method': 'global tilted irradiance x kWp x performance ratio'}
+                                                  'model': 'clear_sky + cloud_cover',
+                                                  'last_success': pv.last_success, 'last_error': pv.last_error,
+                                                  'method': 'clear-sky sun position x cloud cover x kWp x performance ratio (shared weather data, task 22/23)'}
+        self.async_write_ha_state()
+
+
+class WeatherSensor(BaseEnergySensor):
+    """Shared Open-Meteo weather view (task 22): temperature / cloud cover.
+
+    Reads the shared ``WeatherCoordinator`` cache (the ONLY weather source —
+    the PV forecast of task 23 computes from the same data, so no second API
+    call exists). ``state`` is the value for the current hour; the ``hourly``
+    attribute carries the full 3-day forecast. ``estimated: false`` — this is
+    forecast data from the provider, not an integration-side estimate.
+    """
+
+    def __init__(self, entry, kind):
+        super().__init__(entry, f"weather_{kind}_forecast")
+        self.kind = kind
+        self._attr_name = f"EnergyPlan weather {kind}"
+        self._attr_icon = "mdi:thermometer" if kind == "temperature" else "mdi:cloud"
+        self._attr_native_unit_of_measurement = "°C" if kind == "temperature" else "%"
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        data = self.hass.data[DOMAIN][self.entry.entry_id]
+        weather = data.get("weather")
+        if weather is not None:
+            self.async_on_remove(weather.async_add_listener(self._refresh))
+        self.async_on_remove(async_track_time_change(self.hass, self._tick, minute=0, second=0))
+        self._refresh()
+
+    @callback
+    def _tick(self, now):
+        self._refresh()
+
+    @callback
+    def _refresh(self):
+        data = self.hass.data[DOMAIN][self.entry.entry_id]
+        weather = data.get("weather")
+        cache = getattr(weather, "data", None) or {} if weather is not None else {}
+        now = dt_util.now()
+        hour = now.replace(minute=0, second=0, microsecond=0)
+        field = "temperature_2m" if self.kind == "temperature" else "cloud_cover"
+        entry = cache.get(hour)
+        value = entry.get(field) if entry is not None else None
+        points = [{"x": stamp.isoformat(), "y": item.get(field)}
+                  for stamp, item in sorted(cache.items())]
+        self._attr_native_value = value
+        self._attr_extra_state_attributes = {
+            "hourly": points,
+            "source": "open-meteo",
+            "estimated": False,
+            "status": weather_status(weather),
+            "last_success": getattr(weather, "last_success", None),
+            "last_error": getattr(weather, "last_error", None),
+        }
+        self.async_write_ha_state()
+
+
+class DataHealthSensor(BaseEnergySensor):
+    """Single, category-level view of data source health (task 20).
+
+    Aggregates the *existing* per-source statuses (meters, TGE, RCE, tariff
+    versions, PV forecast, home history) — it never re-fetches anything and
+    never duplicates raw data. ``state`` is the overall ``ok`` /
+    ``degraded`` / ``missing``; the attributes break it down per category
+    and list the consequences (``impacts``). Subscribes to the journal and
+    to every coordinator, so it refreshes without polling.
+    """
+    _attr_name = "Data health"
+    _attr_icon = "mdi:heart-multiple-outline"
+    _attr_native_value = "degraded"
+
+    def __init__(self, entry):
+        super().__init__(entry, "data_health")
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        data = self.hass.data[DOMAIN][self.entry.entry_id]
+        self.async_on_remove(data["journal"].subscribe(self._refresh))
+        self.async_on_remove(data["tge"].async_add_listener(self._refresh))
+        self.async_on_remove(data["rce"].async_add_listener(self._refresh))
+        self.async_on_remove(data["open_meteo_pv"].async_add_listener(self._refresh))
+        self.async_on_remove(async_track_time_change(self.hass, self._tick, minute=0, second=0))
+        self._refresh()
+
+    @callback
+    def _tick(self, now):
+        self._refresh()
+
+    @callback
+    def _refresh(self):
+        from pathlib import Path
+
+        from .tariffs.validator import tariff_versions
+
+        config = self.config
+        data = self.hass.data[DOMAIN][self.entry.entry_id]
+        now = dt_util.now()
+        # 1. Meters — the same check SourceSensor uses, so the two never diverge.
+        import_entity = _config_value(config, CONF_GRID_IMPORT,
+                                      "import_energy_entity", "grid_import_entity",
+                                      "import_sensor", CONF_IMPORT)
+        export_entity = _config_value(config, CONF_GRID_EXPORT,
+                                      "export_energy_entity", "grid_export_entity",
+                                      "export_sensor", CONF_EXPORT)
+        import_status = meter_status(import_entity, self.hass.states.get(import_entity))
+        export_status = meter_status(export_entity, self.hass.states.get(export_entity))
+        # Home history status comes from the forecast sensor's own report.
+        home_state = self.hass.states.get("sensor.energyplan_forecast_home_consumption")
+        home_attrs = home_state.attributes if home_state else {}
+        home_history = home_attrs.get("status", "not_configured")
+        if home_history in ("partial", "error"):
+            home_history = "degraded"
+        if home_history == "ok" and isinstance(home_attrs.get("source"), str) \
+                and not home_attrs["source"].startswith("balance("):
+            home_history = "fallback"
+        # 2. Prices.
+        tge = data["tge"]
+        rce = data["rce"]
+        # 3. Tariffs — version windows and gaps from the immutable catalog.
+        root = Path(__file__).parent / "tariffs"
+        tariff_infos = {}
+        for kind, key in (("sales", CONF_SALES), ("distribution", CONF_DISTRIBUTION)):
+            tariff_id = config_value(config, key)
+            tariff = data[kind].get(tariff_id)
+            info = {"ok": tariff is not None, "valid_window": None, "gap": None}
+            if tariff is not None:
+                info["valid_window"] = f"{tariff.get('valid_from')}..{tariff.get('valid_to')}"
+                try:
+                    info["gap"] = detect_gap(tariff_versions(root, kind, tariff_id))
+                except Exception:  # noqa: BLE001 — fail closed on malformed history
+                    _LOGGER.debug("tariff_versions failed for %s", tariff_id, exc_info=True)
+                    info["ok"] = False
+            tariff_infos[kind] = info
+        report = build_data_health(
+            import_status=import_status,
+            export_status=export_status,
+            home_history=home_history,
+            tge_status_=tge_status(tge, now),
+            rce_status_=rce_status(rce, now),
+            coverage_48h_=dh_coverage_48h(tge, now),
+            sales_ok=tariff_infos["sales"]["ok"],
+            distribution_ok=tariff_infos["distribution"]["ok"],
+            valid_window=tariff_infos["sales"]["valid_window"] or tariff_infos["distribution"]["valid_window"],
+            tariff_gap=tariff_infos["sales"]["gap"] or tariff_infos["distribution"]["gap"],
+            pv_status_=pv_status(data["open_meteo_pv"]),
+            fee_valid_to_=max((f.get("valid_to") for f in (data.get("fees") or [])
+                               if f.get("valid_to")), default=None),
+            config=config,
+            home_forecast_status=home_history,
+            weather_status_=weather_status(data.get("weather")),
+        )
+        self._attr_native_value = report.pop("overall")
+        self._attr_extra_state_attributes = report
         self.async_write_ha_state()

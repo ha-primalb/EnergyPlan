@@ -13,6 +13,7 @@ COORDINATORS = [
     ("custom_components/energy_plan/tge_coordinator.py", "TGECoordinator"),
     ("custom_components/energy_plan/rce_coordinator.py", "RCECoordinator"),
     ("custom_components/energy_plan/open_meteo_pv.py", "OpenMeteoPVCoordinator"),
+    ("custom_components/energy_plan/weather.py", "WeatherCoordinator"),
 ]
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,10 +65,15 @@ def test_async_add_to_hass_registers_listener():
 
 def test_init_registers_and_unloads_coordinators():
     text = (ROOT / "custom_components/energy_plan/__init__.py").read_text(encoding="utf-8")
-    for call in ("coordinator.async_add_to_hass()", "pv.async_add_to_hass()", "rce.async_add_to_hass()"):
+    for call in ("coordinator.async_add_to_hass()", "weather.async_add_to_hass()",
+                 "pv.async_add_to_hass()", "rce.async_add_to_hass()"):
         assert call in text, f"__init__.py: {call} missing"
     setup = text.index("async_unload_entry")
     tail = text[setup:]
-    for call in ("data[\"tge\"].async_shutdown()", "data[\"rce\"].async_shutdown()", "data[\"open_meteo_pv\"].async_shutdown()"):
+    for call in ("data[\"tge\"].async_shutdown()", "data[\"rce\"].async_shutdown()",
+                 "data[\"open_meteo_pv\"].async_shutdown()", "data[\"weather\"].async_shutdown()"):
         assert call in tail, f"async_unload_entry: {call} missing"
     assert tail.index("async_shutdown") < tail.index('data["journal"].async_stop()'), "coordinator shutdown must persist Store before journal stop"
+    # The shared weather cache feeds the PV coordinator (task 22/23): the PV
+    # coordinator must be constructed with the weather object, before RCE.
+    assert text.index("OpenMeteoPVCoordinator(hass, entry, weather=weather)") < text.index("RCECoordinator(hass, _LOGGER, entry)")

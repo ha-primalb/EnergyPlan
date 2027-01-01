@@ -1,5 +1,31 @@
 # EnergyPlan changelog
 
+## 0.5.0-alpha.9 (2026-12-31)
+
+Kolejna naprawa polowa — po wdrożeniu alpha.8 błąd
+`history: AttributeError: 'Recorder' object has no attribute
+'async_async_session'` potwierdził, że nawet **nazwa akcesora sesji**
+bazy danych zmienia się między buildami HA. Dlatego:
+- [`_recorder_session()`](custom_components/energy_plan/sensor.py)
+  (staticmethod) — próbuje po kolei `async_async_session`,
+  `async_session`, a na końcu synchroniczny `session`; zwraca
+  `(context_manager, is_async)`, więc reszta kodu działa na każdym
+  buildzie.
+- [`_stored_timestamps_utc()`](custom_components/energy_plan/sensor.py)
+  — jednorazowa sonda (buforowana per instancja): bierze ostatni wiersz
+  `states.last_updated` i porównuje odległość od `now` w dwóch
+  konwencjach (UTC vs lokalny HA); bliższa wygrywa, a przy awaryjnie
+  przyjmowane jest UTC (domyślny build współczesny).
+- [`_read_counter_states()`](custom_components/energy_plan/sensor.py)
+  — raw SQL teraz łączy `states_changes JOIN states ON state_id` (dla
+  `entity_id`) + `LEFT JOIN states_attributes` (dla JSON atrybutów);
+  okno jest konwertowane do wykrytej konwencji (UTC lub lokalny),
+  znaczniki wierszy są odwracane do świadomego lokalnego czasu HA przed
+  powrotem.
+
+Wymagane wdrożenie to **alpha.9** (manifest). Quality: `pytest` 76
+testów, `ruff check` 0 błędów.
+
 ## 0.5.0-alpha.8 (2026-12-31)
 
 Kolejna naprawa polowa — po wdrożeniu alpha.7 zwrócony błąd

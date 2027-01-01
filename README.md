@@ -4,7 +4,7 @@ Custom integration for Home Assistant. Separate sales and distribution tariff ca
 
 ## Wersja
 
-Aktualna wersja: **0.5.0-alpha.8** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
+Aktualna wersja: **0.5.0-alpha.9** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
 Pełny changelog: [`RELEASE_NOTES_INTEGRATED.md`](RELEASE_NOTES_INTEGRATED.md).
 
 Custom integration for Home Assistant. Separate sales and distribution tariff catalogs, strict JSON validation, current **illustrative** gross variable prices, and basic HA sensor availability checks.
@@ -23,46 +23,64 @@ Custom integration for Home Assistant. Separate sales and distribution tariff ca
 
 Alternatively copy `custom_components/energy_plan` to `/config/custom_components/energy_plan`, then restart HA.
 
-## Entities
+## Dane i encje
 
-Prices (PLN/kWh gross):
+Sensory i encje pogrupowane wg kategorii danych (kanoniczny katalog:
+tabela w [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §4, przepływ
+danych w §9 — [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)).
 
-- `sensor.energyplan_price_sales`
-- `sensor.energyplan_price_distribution`
-- `sensor.energyplan_price_total`
+### 1. Produkcja i zużycie + historia domu
 
-Source status:
+- `sensor.energyplan_source_import_entity` / `sensor.energyplan_source_export_entity`
+  (kontrola liczników)
+- `sensor.energyplan_settlement_status` / `_import` / `_export` / `_credit`
+  (dzienny rozliczenie prosumenta, z LiveJournal)
+- `sensor.energyplan_forecast_home_consumption` (zmierzone + prognozowane
+  zużycie domu; źródło w atrybucie `source`)
 
-- `sensor.energyplan_source_import_entity`
-- `sensor.energyplan_source_export_entity`
+### 2. Ceny (PLN/kWh gross)
 
-Market data (hourly series in attributes; `PLN/kWh`):
-
-- `sensor.energyplan_market_chart_data`
-- `sensor.energyplan_tge_three_days` (`PLN/MWh`)
+- `sensor.energyplan_price_sales` / `sensor.energyplan_price_distribution` / `sensor.energyplan_price_total`
 - `sensor.energyplan_tge_fixing_i_today` / `sensor.energyplan_tge_fixing_i_tomorrow`
 - `sensor.energyplan_pse_rce_current` / `sensor.energyplan_pse_rce_tomorrow_average`
+- `sensor.energyplan_tge_three_days` (`PLN/MWh`) / `sensor.energyplan_tge_source_status`
+- `sensor.energyplan_market_chart_data` (godzinowe serie do wykresów)
 
-Settlement and invoice:
+### 3. Taryfy i faktura
 
-- `sensor.energyplan_settlement_status` / `_import` / `_export` / `_credit`
-- `sensor.energyplan_invoice_preview`
-- `sensor.energyplan_invoice_main` / `sensor.energyplan_invoice_comparison`
+- `sensor.energyplan_invoice_preview` (bieżąca do dziś)
+- `sensor.energyplan_invoice_main` (miesięczna; miesiąc z
+  `select.energyplan_billing_month`)
+- `sensor.energyplan_invoice_comparison` (ten sam journal, inna para
+  taryf — czysta różnica taryf)
+- `button.energyplan_export_journal` (eksport journala CSV do
+  `energyplan_journal.csv`)
 
-Strategy (advisory only):
+Harmonizacja z oficjalną fakturą dostawcy:
+`python billing_cli.py reconcile …` — procedura w
+[`docs/INVOICE_VERIFICATION.md`](docs/INVOICE_VERIFICATION.md).
+
+### 4. Prognoza (meteo → pompa ciepła + uzysk PV)
+
+- `sensor.energyplan_weather_temperature_forecast` / `sensor.energyplan_weather_cloud_forecast`
+  (wspólne meteo, jedyne źródło pogody)
+- `sensor.energyplan_pv_forecast_today` / `_tomorrow` / `_next_24h` / `_status`
+  (liczone z wspólnych danych meteo, bez osobnego API)
+- `sensor.energyplan_forecast_accuracy` (MAE prognozy vs pomiar)
+
+### Strategia (advisory) i metadane
 
 - `sensor.energyplan_strategy_status` / `_pv` / `_battery` / `_heat` / `_dhw`
-- `sensor.energyplan_strategy_schedule`
-- `sensor.energyplan_forecast_home_consumption`
-- `sensor.energyplan_pv_forecast_today` / `_tomorrow` / `_next_24h` / `_status`
+- `sensor.energyplan_strategy_schedule` (pełny plan godzinowy)
+- `sensor.energyplan_data_health` (kompletność danych per kategoria +
+  skutki)
 
-Controls:
+### Kontrolki
 
-- `select.energyplan_billing_month`
-- `select.energyplan_invoice_tariff`
+- `select.energyplan_billing_month` (czytany przez sensory faktury)
 - `button.energyplan_previous_month` / `button.energyplan_next_month`
 
-Prices are variable net zone rates multiplied by (1 + configured VAT/100). Fixed charges and all other bill components are **excluded**. Source status checks existence, numeric state and unit, not metrological accuracy or timeliness.
+Prices are variable net zone rates multiplied by (1 + configured VAT/100). Fixed charges and all other bill components are **excluded** from the simple price sensors (the invoice sensors do include them). Source status checks existence, numeric state and unit, not metrological accuracy or timeliness.
 
 ## Editing tariff files
 
@@ -137,6 +155,22 @@ See [RELEASE_v0.5.md](RELEASE_v0.5.md). Adds versioned fee components to live in
 
 Adds a fail-closed **economic decision for tomorrow** — charge from the grid vs sell the PV surplus. New pure, HA-independent helpers in [`strategy.py`](custom_components/energy_plan/strategy.py): `effective_capped_price()` (MAX monthly cap as a consumption-weighted effective price) and `economic_decision()` (compares grid-charge cost `price/η + degradation` against the peak discharge value and the RCE export value). The strategy schedule sensor now exposes tomorrow's prices, average RCE export value, the MAX cap, and the full verdict in the `economic` attribute, and listens to the RCE coordinator. The strategy sensor mirrors the schedule sensor's single source of truth instead of a divergent stub, and the household-demand forecast is computed from the 5-counter energy balance with a single-statistic fallback. Recorder reads now also accept the underlying entity (auto-statistic `.total/.energy/.sum`). Companion dashboard: [`dashboards/energyplan_lovelace_strategia_v6.yaml`](dashboards/energyplan_lovelace_strategia_v6.yaml). Verdicts remain **advisory only** — no device control.
 
+## v0.5.0-alpha.9: recorder session accessor and timestamp convention drift
+
+A third field error — `'Recorder' object has no attribute
+'async_async_session'` — showed that even the **DB session accessor name**
+drifts between HA builds. [`_recorder_session()`](custom_components/energy_plan/sensor.py)
+now probes `async_async_session`, `async_session` and the synchronous
+`session` in turn and reports whether the context manager is async;
+`_stored_timestamps_utc()` probes once (cached) whether this recorder
+stores naive UTC or naive local timestamps by comparing a recent
+`states.last_updated` row against both conventions, and
+[`_read_counter_states()`](custom_components/energy_plan/sensor.py)
+converts the window bounds and row stamps accordingly. The raw SQL now
+joins `states_changes` to `states` (for `entity_id`) and
+`states_attributes` (for the attribute JSON). Deploying this fix
+requires **alpha.9**. 76 tests, ruff clean.
+
 ## v0.5.0-alpha.8: counter history via raw SQL on Recorder tables
 
 A second field error — `cannot import name 'StateChanges' from
@@ -190,7 +224,7 @@ Zobacz [RENAME_NOTES.md](RENAME_NOTES.md). Zmiana domeny HA wymaga ponownej konf
 
 ## Wersja
 
-Aktualna wersja: **0.5.0-alpha.8** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
+Aktualna wersja: **0.5.0-alpha.9** (patrz [`custom_components/energy_plan/manifest.json`](custom_components/energy_plan/manifest.json)).
 Pełny changelog: [`RELEASE_NOTES_INTEGRATED.md`](RELEASE_NOTES_INTEGRATED.md).
 
 ## Audyt i dokumentacja
