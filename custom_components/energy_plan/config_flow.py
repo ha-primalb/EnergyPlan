@@ -79,26 +79,20 @@ class _Wizard:
                 return self.async_abort(reason="invalid_catalog", description_placeholders={"detail": str(exc)})
         return None
 
-    def _section(self, fields, key, title, purpose):
-        """Static markdown header for one data category (task 17).
-
-        The submitted value is filtered out in `_single` so the header keys
-        never reach the config entry.
-        """
-        fields[vol.Optional(f"_md_{key}", default="")] = selector.MarkdownSelector(
-            f"## {title}\n{purpose}")
-
     def _single_schema(self):
         """One-page editor grouped by data category (task 16/17).
 
-        Six sections: 1. Taryfy i umowa, 2. Liczniki, 3. Rozliczenie i
-        opłaty, 4. PV i meteo, 5. Magazyn, 6. Dom i strategia.
+        Field order follows the six data categories: 1. Taryfy i umowa,
+        2. Liczniki, 3. Rozliczenie i opłaty, 4. PV i meteo, 5. Magazyn,
+        6. Dom i strategia. Section grouping is carried by the field
+        labels and descriptions only — current Home Assistant builds no
+        longer ship `selector.MarkdownSelector` (static form headers),
+        and using it crashed the options page with an HTTP 500 before
+        the form was rendered (regression pinned by
+        tests/test_config_flow.py).
         """
         fields = {}
         # 1. Taryfy i umowa
-        self._section(fields, "1_tariff", "1. Taryfy i umowa",
-                      "Która taryfa sprzedażowa i dystrybucyjna oraz w jakim "
-                      "modelu rozliczenia rozlicza faktura.")
         for kind in ("sales", "distribution"):
             catalog = self._catalogs[kind]
             providers = {"tauron": "TAURON" if kind == "sales" else "TAURON Dystrybucja"}
@@ -110,16 +104,10 @@ class _Wizard:
         _choice(fields, "settlement_model", MODELS, self._draft)
 
         # 2. Liczniki (produkcja i zużycie)
-        self._section(fields, "2_meter", "2. Liczniki (produkcja i zużycie)",
-                      "Cumulative kWh counters of the grid; every billing and "
-                      "house-history value is derived from them.")
         _entity(fields, "grid_import_energy_sensor", self._draft, ("import_energy_entity", "grid_import_entity", "import_sensor", "import_entity"))
         _entity(fields, "grid_export_energy_sensor", self._draft, ("export_energy_entity", "grid_export_entity", "export_sensor", "export_entity"))
 
         # 3. Rozliczenie i opłaty
-        self._section(fields, "3_settlement", "3. Rozliczenie i opłaty",
-                      "Contract constants of the invoice: VAT, opust, fixed "
-                      "fees, dynamic markup/cap and opening balances.")
         for key, default in (("dynamic_markup_net_per_kwh", 0), ("dynamic_sales_monthly_net", 0),
                               ("dynamic_max_weighted_cap_net_per_kwh", 0),
                               ("sales_fixed_monthly_net", 0), ("distribution_fixed_monthly_net", 0),
@@ -136,10 +124,6 @@ class _Wizard:
         fields[vol.Optional("dynamic_contract_verified", default=bool(self._draft.get("dynamic_contract_verified", False)))] = selector.BooleanSelector()
 
         # 4. PV i meteo
-        self._section(fields, "4_pv", "4. PV i meteo",
-                      "PV installation parameters drive the hourly yield "
-                      "forecast; heat-pump parameters drive the heating "
-                      "demand forecast (both advisory).")
         _entity(fields, "strategy_pv_energy_entity", self._draft, default=self._solarman_default("sensor.inverter_total_pv_generation"))
         _entity(fields, "strategy_pv_forecast_entity", self._draft, default=self._pv_forecast_default())
         fields[vol.Optional("strategy_pv_peak_kwp", default=self._draft.get("strategy_pv_peak_kwp", 0.0))] = vol.Coerce(float)
@@ -153,9 +137,6 @@ class _Wizard:
                 vol.Coerce(float), vol.Range(min=0, max=maximum))
 
         # 5. Magazyn
-        self._section(fields, "5_battery", "5. Magazyn",
-                      "Battery state and economics used by the strategy "
-                      "(charge vs. export decision).")
         _entity(fields, "strategy_soc_entity", self._draft, default="sensor.inverter_battery")
         _entity(fields, "strategy_battery_charge_entity", self._draft, default=self._solarman_default("sensor.inverter_total_battery_charge"))
         _entity(fields, "strategy_battery_discharge_entity", self._draft, default=self._solarman_default("sensor.inverter_total_battery_discharge"))
@@ -164,9 +145,6 @@ class _Wizard:
         fields[vol.Optional("battery_degradation_pln_kwh", default=self._draft.get("battery_degradation_pln_kwh", 0.15))] = vol.All(vol.Coerce(float), vol.Range(min=0))
 
         # 6. Dom i strategia
-        self._section(fields, "6_strategy", "6. Dom i strategia",
-                      "House consumption fallback and boost hour preferences "
-                      "for the advisory strategy.")
         _entity(fields, "strategy_home_energy_entity", self._draft)
         for key, default, maximum in (("strategy_dhw_day_hours", 1, 16),
                                       ("strategy_dhw_night_hours", 1, 8),
@@ -195,9 +173,6 @@ class _Wizard:
                 except (TypeError, ValueError):
                     errors["dynamic_contract_valid_from"] = "invalid_input"
             if not errors:
-                # Section headers are UI-only; they must never reach the entry.
-                for key in [k for k in user_input if k.startswith("_md_")]:
-                    user_input.pop(key, None)
                 self._draft.update(user_input)
                 return await self._finish()
         return self.async_show_form(step_id="single", data_schema=self._single_schema(), errors=errors)

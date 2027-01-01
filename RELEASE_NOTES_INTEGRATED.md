@@ -1,5 +1,43 @@
 # EnergyPlan changelog
 
+## 0.5.0-alpha.10 (2027-01-01)
+
+Kolejna naprawa polowa — po aktualizacji na stronę konfiguracji wrócił
+`500 Internal Server Error: Nie udało się wczytać interfejsu
+konfiguracji`. Diagnoza (z porównaniem `homeassistant/helpers/selector.py`
+aktualnego buildu HA z kodem integracji):
+
+- **Przyczyna:** `selector.MarkdownSelector`, używany przez wizyt do
+  statycznych nagłówków 6 sekcji danych (zad. 17), **nie istnieje już w
+  współczesnych buildach HA**. Wywołanie `selector.MarkdownSelector(...)`
+  w `_single_schema()` rzucało `AttributeError` **przed** zbudowaniem
+  formularza, więc zarówno `async_step_user` (konfiguracja) jak i
+  `async_step_init` (opcje) kończyły się 500. Reszta integracji działała
+  normalnie (ceny, TGE, RCE, rozliczenie, meteo, PV), bo konfiguracja to
+  jedyna ścieżka, która używała tego selektora — a wizyt nie miały żadnego
+  testu jednostkowego, więc błąd ujawnił się dopiero w runtime.
+- **Naprawa:** usunięto `_section()` i wszystkie pola nagłówkowe `_md_*`
+  (wraz z ich filtrowaniem w `_single`); grupowanie na 6 kategorii danych
+  jest przeniesione na etykiety i opisy pól w `strings.json`/
+  `translations/pl.json` (już kończyły się „Do czego: …"). Katalogi
+  `SelectSelector`/`EntitySelector`/`BooleanSelector` używane przez wizyt
+  zostały zweryfikowane z aktualnym `selector.py` — nadal istnieją i są
+  poprawnie używane.
+- **Regresja:** nowy [`tests/test_config_flow.py`](tests/test_config_flow.py)
+  ładuje prawdziwy `config_flow` na stubie selektorów **odzwierciedlającym
+  aktualny build HA** (bez `MarkdownSelector`) i sprawdza, że:
+  `_single_schema()` buduje się bez wyjątku, pola schematu są 1:1 z
+  `strings.json` (`data` kroku `single`), a żadne pole UI `_md_*` nie
+  wycieka do entry.
+- **Dla użytkownika:** po wdrożeniu **alpha.10** (restart HA) strona
+  konfiguracji/opcji znowu się otwiera; pola są pogrupowane w tej samej
+  kolejności (Taryfy i umowa → Liczniki → Rozliczenie i opłaty →
+  PV i meteo → Magazyn → Dom i strategia), ale bez statycznych nagłówków.
+
+Quality: `pytest` 159 testów (155 + 4 nowe), `validate_tariffs.py`
+`OK sales: 3 tariff(s)` / `OK distribution: 1 tariff(s)` (z oczekiwanymi
+komunikatami GAP dla 2027-01, zad. 27).
+
 ## 0.5.0-alpha.9 (2026-12-31)
 
 Kolejna naprawa polowa — po wdrożeniu alpha.8 błąd

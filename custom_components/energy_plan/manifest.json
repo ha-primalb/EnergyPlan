@@ -1,7 +1,7 @@
 {
   "domain": "energy_plan",
   "name": "EnergyPlan",
-  "version": "0.5.0-alpha.9",
+  "version": "0.5.0-alpha.10",
   "documentation": "https://github.com/ha-primalb/energyplan",
   "issue_tracker": "https://github.com/ha-primalb/energyplan/issues",
   "codeowners": [],

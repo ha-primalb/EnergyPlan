@@ -126,6 +126,18 @@ cards:
       - sensor.energyplan_settlement_credit
       - sensor.energyplan_invoice_preview
       - sensor.energyplan_invoice_main
+      - sensor.energyplan_invoice_comparison
+      - select.energyplan_billing_month
+      - button.energyplan_export_journal
+  - type: entities
+    title: Dane i prognoza (task 20/22/25)
+    entities:
+      - sensor.energyplan_data_health
+      - sensor.energyplan_forecast_accuracy
+      - sensor.energyplan_weather_temperature_forecast
+      - sensor.energyplan_weather_cloud_forecast
+      - sensor.energyplan_pv_forecast_status
+      - sensor.energyplan_tge_source_status
   - type: custom:apexcharts-card
     header:
       show: true
@@ -179,5 +191,7 @@ cards:
       **Zmierzone dziś (bilans liczników od 00:00):** {{ state_attr('sensor.energyplan_forecast_home_consumption', 'measured_total_kwh') or 0 }} kWh; odczyty: {{ (state_attr('sensor.energyplan_forecast_home_consumption', 'measured_readings') or {}) | dict2items | map(attribute=1) | join(', ') or 'brak' }}{% if state_attr('sensor.energyplan_forecast_home_consumption', 'measured_reason') %} | powód: {{ state_attr('sensor.energyplan_forecast_home_consumption', 'measured_reason') }}{% endif %}.
 
       **Status planera:** {{ state_attr(e, 'planner_status') or 'brak' }}; brakujące: {{ (state_attr(e, 'planner_missing') or []) | join(', ') or 'brak' }}.
+
+      **Zdrowie danych:** {{ state_attr('sensor.energyplan_data_health', 'overall') or 'brak' }} | skutki: {{ (state_attr('sensor.energyplan_data_health', 'impacts') or []) | join(', ') or 'brak' }}.
 
       **Automatyzacje:** najpierw sprawdź `automation_allowed` i kompletność danych; stany `hold` nie sterują urządzeniami.
