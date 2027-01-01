@@ -579,6 +579,7 @@ class HomeForecastSensor(BaseEnergySensor):
     def __init__(self, entry):
         super().__init__(entry, "forecast_home_consumption")
         self._attr_native_value = None
+        self._stored_utc = None
         self._attr_extra_state_attributes = {"status": "not_configured", "points": [], "measured_points": [],
                                              "measured_readings": {}, "measured_reason": "not_configured"}
 
@@ -591,24 +592,79 @@ class HomeForecastSensor(BaseEnergySensor):
     def _tick(self, now):
         self.hass.async_create_task(self._update())
 
+    @staticmethod
+    def _recorder_session(recorder):
+        """A DB session context manager, tolerating per-build API drift.
+
+        Returns (context_manager, is_async): recent HA exposes
+        `Recorder.async_async_session`, older builds
+        `Recorder.async_session`, and ancient builds only the
+        synchronous `Recorder.session`. All three were observed missing
+        on different field builds; the SQL below works on any of them.
+        """
+        for name in ('async_async_session', 'async_session'):
+            factory = getattr(recorder, name, None)
+            if callable(factory):
+                return factory(), True
+        factory = getattr(recorder, 'session', None)
+        if callable(factory):
+            return factory(), False
+        raise AttributeError('no session accessor on this recorder build')
+
+    async def _stored_timestamps_utc(self):
+        """Whether this recorder stores naive UTC (True) or naive local (False).
+
+        HA changed this convention across releases. A recent `states` row
+        is compared against both conventions and the closer one wins: the
+        UTC offset difference is at least 1h, which dwarfs any row
+        staleness. Cached per instance; on any failure UTC is assumed
+        (the recent default).
+        """
+        if self._stored_utc is not None:
+            return self._stored_utc
+        from datetime import UTC, datetime
+
+        from homeassistant.components.recorder import get_instance
+        from sqlalchemy import text
+
+        tz = dt_util.get_default_time_zone()
+        verdict = True
+        try:
+            cm, is_async = self._recorder_session(get_instance(self.hass))
+            probe = text('SELECT last_updated FROM states ORDER BY state_id DESC LIMIT 1')
+            if is_async:
+                async with cm as session:
+                    stamp = (await session.execute(probe)).scalar_one_or_none()
+            else:
+                with cm as session:
+                    stamp = session.execute(probe).scalar_one_or_none()
+            if stamp is not None and stamp.tzinfo is None:
+                as_utc = abs((datetime.now(UTC) - stamp.replace(tzinfo=UTC)).total_seconds())
+                as_local = abs((dt_util.now() - stamp.replace(tzinfo=tz)).total_seconds())
+                verdict = as_utc <= as_local
+        except Exception:
+            verdict = True
+        self._stored_utc = verdict
+        return verdict
+
     async def _read_counter_states(self, entity_ids, start, end=None):
         """Counter state-change rows from the Recorder DB for a window.
 
-        Reads `states_changes` with a raw SQL query, avoiding both the
-        history component and the recorder ORM models, which have moved
-        between releases: the field build had no
-        `async_get_significant_states` at all, and
-        `recorder.models.StateChanges` is not re-exported by the
-        `models` package on other builds. The table layout used here —
-        `states_changes` joined to `states_attributes` on
-        `attributes_id`, columns `entity_id`, `state`, `last_updated` —
-        is what HA's own history component reads and has been stable
-        since 2018. The recorder stores naive UTC datetimes: aware
-        local window bounds are converted to naive UTC for the query,
-        and each row stamp is converted to aware local time before
-        returning. Rows are plain dicts grouped by entity id, shaped for
-        `parse_history_states()` without tz (stamps already aware).
-        Raises on failure so the caller can report the exact error.
+        A raw SQL query against `states_changes` joined to `states` (for
+        `entity_id`) and `states_attributes` (for the attribute JSON) —
+        the same schema HA's own history component reads, stable since
+        2018. This avoids the history component and the recorder ORM
+        models, whose APIs differ per build: `async_get_significant_states`,
+        `recorder.models.StateChanges`, and even the session accessor name
+        were all missing on different field builds. The recorder stores
+        naive timestamps in UTC or local time depending on the build;
+        `_stored_timestamps_utc()` probes the convention once. Aware
+        window bounds are converted to the stored convention before the
+        query, and each row stamp is converted to aware local time
+        before returning. Rows are plain dicts grouped by entity id,
+        shaped for `parse_history_states()` without tz (stamps already
+        aware). Raises on failure so the caller can report the exact
+        error.
         """
         from datetime import UTC
 
@@ -616,34 +672,41 @@ class HomeForecastSensor(BaseEnergySensor):
         from sqlalchemy import text
 
         tz = dt_util.get_default_time_zone()
+        stored_utc = await self._stored_timestamps_utc()
 
-        def to_naive_utc(stamp):
-            return stamp.astimezone(UTC).replace(tzinfo=None)
+        def to_db(stamp):
+            return stamp.astimezone(UTC if stored_utc else tz).replace(tzinfo=None)
 
         placeholders = ', '.join(f':e{i}' for i in range(len(entity_ids)))
         sql = (
-            'SELECT sc.entity_id, sc.last_updated, sc.state, sa.attributes '
+            'SELECT st.entity_id, sc.last_updated, sc.state, sa.attributes '
             'FROM states_changes AS sc '
-            'LEFT JOIN states_attributes AS sa '
-            'ON sa.attributes_id = sc.attributes_id '
-            f'WHERE sc.entity_id IN ({placeholders}) '
+            'JOIN states AS st ON st.state_id = sc.state_id '
+            'LEFT JOIN states_attributes AS sa ON sa.attributes_id = sc.attributes_id '
+            f'WHERE st.entity_id IN ({placeholders}) '
             'AND sc.last_updated >= :start')
         params = {f'e{i}': entity_id for i, entity_id in enumerate(entity_ids)}
-        params['start'] = to_naive_utc(start)
+        params['start'] = to_db(start)
         if end is not None:
             sql += ' AND sc.last_updated <= :end'
-            params['end'] = to_naive_utc(end)
+            params['end'] = to_db(end)
         sql += ' ORDER BY sc.last_updated ASC'
-        async with get_instance(self.hass).async_async_session() as session:
-            result = await session.execute(text(sql), params)
-            raw_rows = result.all()
+        cm, is_async = self._recorder_session(get_instance(self.hass))
+        if is_async:
+            async with cm as session:
+                result = await session.execute(text(sql), params)
+                raw_rows = result.all()
+        else:
+            with cm as session:
+                result = session.execute(text(sql), params)
+                raw_rows = result.all()
         state_by_entity: dict = {}
         for row in raw_rows:
             stamp = row[1]
             if stamp is None:
                 continue
             if stamp.tzinfo is None:
-                stamp = stamp.replace(tzinfo=UTC)
+                stamp = stamp.replace(tzinfo=UTC if stored_utc else tz)
             state_by_entity.setdefault(row[0], []).append(
                 {'entity_id': row[0], 'state': row[2], 'attributes': row[3],
                  'last_updated': stamp.astimezone(tz)})
